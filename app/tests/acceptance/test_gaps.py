@@ -253,6 +253,18 @@ def error_field(world: World, code: str, field: str) -> None:
     assert (error.code, error.field) == (code, field)
 
 
+@bdd_then(
+    rx(
+        r'^отримую помилку "(?P<code>[^"]*)" для поля "(?P<field>[^"]*)"'
+        r' з текстом "(?P<text>[^"]*)"$'
+    )
+)
+def error_field_text(world: World, code: str, field: str, text: str) -> None:
+    error = world.error
+    assert isinstance(error, InvalidValue), error
+    assert (error.code, error.field, error.message) == (code, field, text)
+
+
 # --- факти -----------------------------------------------------------------------------------
 
 
