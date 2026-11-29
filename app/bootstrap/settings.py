@@ -17,6 +17,16 @@ ALTCHA_KEY_MIN = 32
 MCP_PATH = "/mcp"
 GATE_CALLBACK_PATH = "/auth/google/callback"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Заглушка секретів з infra/.env.prod.example; шаблон публічний, тож у проді такий секрет не годиться.
+PLACEHOLDER_MARKER = "change-me"
+PLACEHOLDER_SECRETS = (
+    "auth_state_secret",
+    "altcha_hmac_key",
+    "google_client_secret",
+    "gmail_client_secret",
+    "gmail_refresh_token",
+    "gmail_send_refresh_token",
+)
 
 
 class Settings(BaseSettings):
@@ -240,6 +250,15 @@ class Settings(BaseSettings):
             for entry in self.agent_redirect_allowlist
         ):
             problems.append("agent_redirect_allowlist: лише https або «loopback»")
+        for name in PLACEHOLDER_SECRETS:
+            secret = getattr(self, name)
+            if (
+                secret is not None
+                and PLACEHOLDER_MARKER in secret.get_secret_value().lower()
+            ):
+                problems.append(
+                    f"JOBOFFER_{name.upper()} лишився заглушкою з шаблону, впиши справжній секрет"
+                )
         if problems:
             raise ValueError("prod: " + "; ".join(problems))
         return self
