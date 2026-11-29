@@ -550,3 +550,23 @@ def got_throttled(world: World, code: str, seconds: int) -> None:
     error = world.errors[0]
     assert isinstance(error, TooManyAttempts)
     assert error.retry_after == seconds
+
+
+@given("розв'язок ALTCHA уже отримано")
+def altcha_solved(world: World) -> None:
+    world.last_altcha = world.solve()
+
+
+@given("ключ підпису ALTCHA не налаштовано")
+def altcha_key_missing(world: World) -> None:
+    world.altcha = AltchaUseCases(
+        lambda: InMemoryAltchaUnitOfWork(world.used_altchas),
+        world.clock,
+        CountingAltchaRandom(),
+        None,
+    )
+
+
+@when("я прошу виклик ALTCHA")
+def ask_challenge(world: World) -> None:
+    world.run(world.altcha.issue)

@@ -457,6 +457,24 @@ def mailbox_has_mail(
     )
 
 
+@bdd_given(rx(r'^лист "(?P<gmail_id>[^"]*)" зникає зі скриньки до читання$'))
+def mail_gone(world: World, gmail_id: str) -> None:
+    world.box.gone.add(gmail_id)
+
+
+@bdd_given(rx(r'^лист "(?P<gmail_id>[^"]*)" записано в змінах скриньки двічі$'))
+def mail_listed_twice(world: World, gmail_id: str) -> None:
+    world.box.history.append((world.box.cursor, gmail_id))
+
+
+@bdd_then(
+    rx(r"^синк порахував (?P<count>\d+) лист\w* без тіла, що зникли зі скриньки$")
+)
+def sync_gone(world: World, count: str) -> None:
+    assert world.report is not None
+    assert world.report.gone == int(count)
+
+
 @bdd_given(rx(r"^у скриньці є (?P<count>\d+) листів на мою адресу$"))
 def mailbox_has_many(world: World, count: str) -> None:
     to = recipient(world, "на мою адресу")

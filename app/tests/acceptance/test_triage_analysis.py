@@ -11,7 +11,7 @@
 import functools
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -24,9 +24,11 @@ from pytest_bdd import when as bdd_when
 from application.analysis.use_cases import AnalysisUseCases
 from application.contracts.actor import Actor, Channel, Scope
 from application.contracts.analysis import (
+    AnalogueInput,
     AnalysisBriefData,
     AnalysisData,
     AnalysisInput,
+    GapAnaloguesInput,
     GapInput,
 )
 from application.contracts.jobs import (
@@ -47,6 +49,11 @@ from application.jobs.use_cases import JobUseCases
 from application.ports.prompts import PromptKey
 from application.profile.use_cases import ProfileUseCases
 from application.triage.use_cases import TriageUseCases
+from domain.applications.application import (
+    Application,
+    ApplicationChannel,
+    ApplicationStatus,
+)
 from domain.facts.fact import NewFact
 from domain.facts.ids import FactId
 from domain.identity.ids import UserId
@@ -189,6 +196,8 @@ class World:
         self.sections: dict[str, dict[str, dict[str, Any]]] = {}
         self.draft: dict[str, str] = {}
         self.draft_gaps: list[GapInput] = []
+        self.draft_keyword_facts: dict[str, list[int]] = {}
+        self.draft_analogues: list[GapAnaloguesInput] = []
         self.last_job = 0
         self.error: DomainError | None = None
         self.triage_brief: TriageBriefData | None = None
@@ -349,6 +358,8 @@ class World:
     def analyse(self, number: int, score: int) -> None:
         draft, self.draft = self.draft, {}
         draft_gaps, self.draft_gaps = self.draft_gaps, []
+        keyword_facts, self.draft_keyword_facts = self.draft_keyword_facts, {}
+        analogues, self.draft_analogues = self.draft_analogues, []
 
         def number_or_none(name: str) -> int | None:
             return int(draft[name]) if draft.get(name, "").strip() else None
@@ -369,6 +380,8 @@ class World:
             relocation=relocation,
             reasons=raw_items(draft.get("reasons", "")),
             gaps=[*raw_items(draft.get("gaps", "")), *draft_gaps],
+            keyword_facts=keyword_facts or None,
+            gap_analogues=analogues or None,
         )
         self.last_job = number
         self.attempt(lambda: self.analysis.save_analysis(self.actor, number, data))
@@ -399,6 +412,7 @@ def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World
 
 
 @bdd_given(rx(r'^я — користувач "(?P<name>[^"]*)"$'))
+@bdd_given(rx(r'^я стаю користувачем "(?P<name>[^"]*)"$'))
 @bdd_when(rx(r'^я стаю користувачем "(?P<name>[^"]*)"$'))
 def become_user(world: World, name: str) -> None:
     world.become(name)
@@ -1089,3 +1103,82 @@ def error_field_message(world: World, code: str, field: str, message: str) -> No
     assert (error.code, error.field, error.message) == (code, field, message)
     if isinstance(error, InvalidFields):
         assert error.problems[0].field == field
+
+
+@bdd_given(
+    rx(r'^вакансію (?P<number>\d+) закрито подачею у статусі "(?P<status>[^"]*)"$')
+)
+def closed_application(world: World, number: str, status: str) -> None:
+    world.jobs_store.applications[(world.actor.user_id, int(number))] = Application(
+        job_number=int(number),
+        status=ApplicationStatus(status),
+        applied_on=date(2026, 1, 1),
+        channel=ApplicationChannel.EMAIL,
+        ats=None,
+        company_domains=(),
+        company_emails=(),
+        status_changed_at=world.clock.now(),
+    )
+
+
+@setup(
+    rx(
+        r'^у чернетці аналізу ключове слово "(?P<keyword>[^"]*)" підтверджене фактами "(?P<numbers>[^"]*)"$'
+    )
+)
+def draft_keyword_facts(world: World, keyword: str, numbers: str) -> None:
+    world.draft_keyword_facts[keyword] = [int(n) for n in numbers.split(", ")]
+
+
+@setup(
+    rx(
+        r'^у чернетці аналізу прогалина "(?P<gap>[^"]*)" має аналог: факти "(?P<numbers>[^"]*)", пояснення "(?P<why>[^"]*)"$'
+    )
+)
+def draft_gap_analogue(world: World, gap: str, numbers: str, why: str) -> None:
+    analogue = AnalogueInput(
+        fact_numbers=[int(n) for n in numbers.split(", ")], explanation=why
+    )
+    world.draft_analogues.append(GapAnaloguesInput(gap=gap, analogues=[analogue]))
+
+
+@setup(rx(r'^у чернетці аналізу прогалина "(?P<gap>[^"]*)" без чесного аналога$'))
+def draft_gap_without_analogue(world: World, gap: str) -> None:
+    world.draft_analogues.append(GapAnaloguesInput(gap=gap))
+
+
+@bdd_then(rx(r'^карта фактів аналізу вакансії (?P<number>\d+): "(?P<expected>[^"]*)"$'))
+def keyword_facts_are(world: World, number: str, expected: str) -> None:
+    saved = world.analysis_of(int(number)).keyword_facts
+    assert saved is not None
+    shown = "; ".join(
+        f"{item.keyword}={','.join(map(str, item.fact_numbers))}" for item in saved
+    )
+    assert shown == expected
+
+
+@bdd_then(
+    rx(r'^аналоги прогалин аналізу вакансії (?P<number>\d+): "(?P<expected>[^"]*)"$')
+)
+def gap_analogues_are(world: World, number: str, expected: str) -> None:
+    saved = world.analysis_of(int(number)).gap_analogues
+    assert saved is not None
+    shown = "; ".join(
+        f"{item.gap}="
+        + (
+            "-"
+            if item.no_honest_analogue
+            else ",".join(
+                f"{'+'.join(map(str, a.fact_numbers))}:{a.explanation}"
+                for a in item.analogues
+            )
+        )
+        for item in saved
+    )
+    assert shown == expected
+
+
+@bdd_then(rx(r"^аналіз вакансії (?P<number>\d+) без карти фактів і аналогів$"))
+def no_maps(world: World, number: str) -> None:
+    saved = world.analysis_of(int(number))
+    assert (saved.keyword_facts, saved.gap_analogues) == (None, None)

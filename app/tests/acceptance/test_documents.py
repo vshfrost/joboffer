@@ -33,6 +33,7 @@ from application.contracts.documents import (
     CvSectionData,
     DocumentData,
     JobDocumentData,
+    MustHaveFactsData,
     PdfFileData,
     PruneData,
 )
@@ -1142,3 +1143,60 @@ def pruned_report(world: World, documents: str, files: str, done: str) -> None:
     assert world.pruned == PruneData(
         documents=int(documents), files=int(files), applied=done == "так"
     )
+
+
+# --- перший екран, kind must-have, зайві порожні рядки в листі --------------------------
+
+
+@bdd_when(
+    rx(
+        r'^я перевіряю CV для вакансії (?P<job>\d+) із групою скілів "(?P<label>[^"]*)" на фактах "(?P<facts>[^"]*)"$'
+    )
+)
+def check_cv_skill_label(world: World, job: str, label: str, facts: str) -> None:
+    world.check_cv(int(job), cv_data(numbers(facts), section="Skills", label=label))
+
+
+@bdd_then(
+    rx(
+        r'^на першому екрані група скілів "(?P<label>[^"]*)" з пунктами "(?P<items>[^"]*)"$'
+    )
+)
+def first_screen_skills(world: World, label: str, items: str) -> None:
+    screen = checked_of(world).first_screen
+    assert screen is not None
+    assert screen.skills_group is not None
+    assert screen.skills_group.label == label
+    assert "; ".join(screen.skills_group.items) == items
+
+
+@bdd_when(
+    rx(
+        r'^я перевіряю CV для вакансії (?P<job>\d+) на фактах "(?P<facts>[^"]*)" із записом must-have "(?P<item>[^"]*)" виду "(?P<kind>[^"]*)"$'
+    )
+)
+def check_cv_must_have_kind(
+    world: World, job: str, facts: str, item: str, kind: str
+) -> None:
+    ids = numbers(facts)
+    world.checked = world.attempt(
+        lambda: world.documents.check_cv(
+            world.actor,
+            int(job),
+            cv_data(ids),
+            None,
+            [MustHaveFactsData(item=item, fact_ids=ids, kind=kind)],
+        )
+    )
+
+
+@bdd_when(
+    rx(
+        r'^я зберігаю лист для вакансії (?P<job>\d+) із (?P<words>\d+) слів і зайвими порожніми рядками на фактах "(?P<facts>[^"]*)"$'
+    )
+)
+def save_letter_extra_blank_lines(
+    world: World, job: str, words: str, facts: str
+) -> None:
+    text = "\n\n\n\n" + letter_text(int(words)).replace("\n\n", "\n\n\n\n") + "\n\n\n"
+    world.save_letter(int(job), CoverLetterData(text=text, fact_ids=numbers(facts)))

@@ -447,3 +447,17 @@ def field_problem(world: World, field: str, message: str) -> None:
 @bdd_then(rx(r'^помилки полів: "(?P<fields>[^"]*)"$'))
 def field_problems(world: World, fields: str) -> None:
     assert list(world.problems()) == shown(fields)
+
+
+# --- воронка за версіями CV (use case) ----------------------------------------------------
+
+
+@bdd_then(rx(r'^звіт воронки: "(?P<expected>[^"]*)"$'))
+def funnel_report_is(world: World, expected: str) -> None:
+    report = world.core.portal.call(world.core.applications.cv_funnel, world.actor)
+    rows = [
+        f"{'невідомо' if row.cv_number is None else row.cv_number}:"
+        f"{row.applications}/{row.replies}/{row.interviews}"
+        for row in report.rows
+    ]
+    assert ("; ".join(rows) or "-") == expected
