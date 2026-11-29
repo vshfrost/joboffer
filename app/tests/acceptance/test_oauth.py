@@ -383,3 +383,89 @@ def only_refresh_left(world: World, store: OAuthStore, user: str) -> None:
 @then("у сховищі немає ні токенів, ні грантів")
 def store_empty(store: OAuthStore) -> None:
     assert (store.tokens, store.grants) == ({}, {})
+
+
+@then(parsers.parse('клієнта з ідентифікатором "{raw}" не знайдено'))
+def raw_client_not_found(world: World, raw: str) -> None:
+    value = "" if raw == "(порожній)" else raw
+    assert world.portal.call(world.oauth.find_client, value) is None
+
+
+@given("клієнт зник із сховища")
+@when("клієнт зникає зі сховища")
+def client_vanishes(store: OAuthStore) -> None:
+    store.clients.clear()
+
+
+@then("запит на вхід нічого не описує")
+def pending_describes_nothing(world: World) -> None:
+    rid = world.rid
+    assert rid is not None
+    assert world.portal.call(world.oauth.describe_pending, rid) is None
+
+
+@then(parsers.parse('запит на вхід "{rid}" нічого не описує'))
+def unknown_pending_describes_nothing(world: World, rid: str) -> None:
+    assert world.portal.call(world.oauth.describe_pending, rid) is None
+
+
+@given("конкурентний обмін устигає спалити токен раніше")
+@when("конкурентний обмін устигає спалити токен раніше")
+def lose_race(store: OAuthStore) -> None:
+    store.lose_consume_race = True
+
+
+@then(parsers.parse('клієнт "{client}" бачить свій код'))
+def client_sees_code(world: World, client: str) -> None:
+    granted = world.granted
+    assert granted is not None
+    view = world.portal.call(world.oauth.load_code, CLIENT_IDS[client], granted.code)
+    assert view is not None
+    assert view.client_id == CLIENT_IDS[client]
+    assert view.code_challenge == CHALLENGE
+
+
+@then(parsers.parse('клієнт "{client}" не бачить цього коду'))
+def client_does_not_see_code(world: World, client: str) -> None:
+    granted = world.granted
+    assert granted is not None
+    assert (
+        world.portal.call(world.oauth.load_code, CLIENT_IDS[client], granted.code)
+        is None
+    )
+
+
+@then(parsers.parse('клієнт "{client}" не бачить коду "{code}"'))
+def client_does_not_see_unknown_code(world: World, client: str, code: str) -> None:
+    assert world.portal.call(world.oauth.load_code, CLIENT_IDS[client], code) is None
+
+
+@then(parsers.parse('токен "{token}" не діє як access-токен'))
+def unknown_token_is_not_access(world: World, token: str) -> None:
+    value = "" if token == "(порожній)" else token
+    assert world.portal.call(world.oauth.verify_access, value) is None
+
+
+@then(parsers.parse('refresh користувача "{user}" не діє як access-токен'))
+def refresh_is_not_access(world: World, user: str) -> None:
+    refresh = world.last_pair(user).refresh_token
+    assert world.portal.call(world.oauth.verify_access, refresh) is None
+
+
+@then("код не діє як access-токен")
+def code_is_not_access(world: World) -> None:
+    granted = world.granted
+    assert granted is not None
+    assert world.portal.call(world.oauth.verify_access, granted.code) is None
+
+
+@then(
+    parsers.parse(
+        'access-токен користувача "{user}" не діє як refresh клієнта "{client}"'
+    )
+)
+def access_is_not_refresh(world: World, user: str, client: str) -> None:
+    access = world.last_pair(user).access_token
+    assert (
+        world.portal.call(world.oauth.load_refresh, CLIENT_IDS[client], access) is None
+    )
