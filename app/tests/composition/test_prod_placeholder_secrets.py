@@ -58,9 +58,7 @@ def test_prod_refuses_a_value_equal_to_or_containing_the_placeholder(
 def test_placeholder_secrets_start_outside_prod(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
-    settings = build(
-        monkeypatch, environment, **{name: PLACEHOLDER for name in SECRETS}
-    )
+    settings = build(monkeypatch, environment, **dict.fromkeys(SECRETS, PLACEHOLDER))
 
     assert settings.environment == environment
 
@@ -69,7 +67,7 @@ def test_real_random_secrets_start_in_prod(monkeypatch: pytest.MonkeyPatch) -> N
     settings = build(
         monkeypatch,
         "prod",
-        **{name: REAL for name in SECRETS},
+        **dict.fromkeys(SECRETS, REAL),
         WEB_PUBLIC_URL=WEB,
         AGENT_ALLOWED_HOSTS='["jobs.example.com"]',
     )
