@@ -34,6 +34,10 @@ updates:
       - dependency-name: cropperjs
         update-types:
           - version-update:semver-major
+      # altcha 3 має новий формат задачі й API віджета, а бекенд реалізує формат v1; міграція — окремою задачею.
+      - dependency-name: altcha
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: github-actions
     directory: /
     schedule:
