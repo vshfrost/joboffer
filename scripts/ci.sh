@@ -24,9 +24,6 @@ uv run mypy
 step "app: межі шарів (import-linter)"
 uv run lint-imports
 
-step "app: core-only тести (без інфраструктурних пакетів)"
-"$repo/scripts/test-core.sh" -q
-
 step "app: усі тести + покриття (рядки+гілки, поріг 80%)"
 # Паралельно (xdist): кожен воркер піднімає власний Postgres (див. tests/integration/conftest.py).
 # pytest-cov збирає покриття з воркерів; звіт і поріг — з [tool.coverage] у pyproject.toml.

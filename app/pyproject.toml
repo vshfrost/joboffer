@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-# Core-only набір: без infra-пакетів проєкту (scripts/test-core.sh).
+# Мінімальний набір тестових залежностей без infra-пакетів проєкту.
 core-test = [
     "pytest==9.1.1",
     "pytest-bdd==9.0.0",
@@ -85,6 +85,7 @@ forbidden_modules = [
     "fastapi", "starlette", "pydantic", "pydantic_settings", "uvicorn",
     "sqlalchemy", "alembic", "psycopg", "mcp", "authlib", "joserfc", "itsdangerous", "httpx2",
     "weasyprint", "pypdf", "PIL",
+    "asyncmy", "redis", "argon2", "aiokafka", "confluent_kafka", "grimp", "importlinter",
 ]
 
 [[tool.importlinter.contracts]]
