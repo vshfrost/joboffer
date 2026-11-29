@@ -52,3 +52,26 @@ def test_prod_refuses_a_value_equal_to_or_containing_the_placeholder(
 ) -> None:
     with pytest.raises(ValidationError, match=f"{PREFIX}GMAIL_CLIENT_SECRET"):
         build(monkeypatch, "prod", GMAIL_CLIENT_SECRET=value)
+
+
+@pytest.mark.parametrize("environment", ["dev", "test", "staging"])
+def test_placeholder_secrets_start_outside_prod(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    settings = build(
+        monkeypatch, environment, **{name: PLACEHOLDER for name in SECRETS}
+    )
+
+    assert settings.environment == environment
+
+
+def test_real_random_secrets_start_in_prod(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = build(
+        monkeypatch,
+        "prod",
+        **{name: REAL for name in SECRETS},
+        WEB_PUBLIC_URL=WEB,
+        AGENT_ALLOWED_HOSTS='["jobs.example.com"]',
+    )
+
+    assert settings.environment == "prod"
