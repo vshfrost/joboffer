@@ -19,7 +19,7 @@ app/bootstrap/       єдине місце, де все з'єднується (s
 ```
 app/tests/
   architecture/  межі шарів, композиція, розкладка пакетів
-  unit/          core без IO (детермінований час і ID, заборона мережі й файлів)
+  unit/          domain без IO (детермінований час і ID, заборона мережі й файлів); поведінку use case-ів описують сценарії в acceptance/, не unit-тести
   acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч
   composition/   wiring у bootstrap
   contracts/     адаптери й текстові артефакти без БД: Gmail, PDF, джерела, схеми MCP-тулів, промпти, шаблони, compose і Caddyfile
