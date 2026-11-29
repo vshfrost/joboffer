@@ -11,7 +11,7 @@ AUDIT_LOGGER = "joboffer.mail"
 
 @pytest.fixture(autouse=True)
 def _audit_logger_enabled() -> None:
-    # import-linter (tests/architecture) перенастроює logging і вимикає вже створені logger-и.
+    # import-linter перенастроює logging і вимикає вже створені logger-и.
     logging.getLogger(AUDIT_LOGGER).disabled = False
 
 

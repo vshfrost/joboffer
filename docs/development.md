@@ -18,7 +18,6 @@ uv run uvicorn --factory bootstrap.api:create_app --port 8797
 
 ```bash
 scripts/check.sh       # швидка перевірка змін відносно origin/main (≤ ~2 хв): lint, типи, лише змінені тести
-scripts/test-core.sh   # core-only тести в окремому venv без FastAPI і решти інфраструктури
 scripts/ci.sh          # увесь CI однією командою; `ci.sh app|web|infra` — одна частина (так її запускає GitHub Actions, три job паралельно)
 docker compose -f infra/compose.yaml up -d --build
 ```
