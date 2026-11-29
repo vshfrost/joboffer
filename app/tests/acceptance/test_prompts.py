@@ -20,6 +20,7 @@ from infrastructure.templates.catalog import FileTemplates
 
 scenarios(
     "features/prompts_analysis.feature",
+    "features/prompts_documents.feature",
 )
 
 APP = Path(__file__).resolve().parents[2]
@@ -139,13 +140,13 @@ def _count(seen: Seen, part: str, count: str) -> None:
 
 @then(parsers.re(r"промпт збігається з файлом «(?P<key>[^»]+)»$"))
 def _is_file(seen: Seen, key: str) -> None:
-    assert seen.text == (PROMPTS_ROOT / f"{key}.md").read_bytes().decode("utf-8")
+    assert seen.text == PROMPT_FILES[PROMPTS_ROOT / f"{key}.md"]
 
 
 @then(parsers.re(r"промпт — це файл «(?P<key>[^»]+)» і хвіст наступного кроку$"))
 def _is_file_with_tail(seen: Seen, key: str) -> None:
-    body = (PROMPTS_ROOT / f"{key}.md").read_bytes().decode("utf-8")
-    tail = (PROMPTS_ROOT / "scenarios/next_step.md").read_bytes().decode("utf-8")
+    body = PROMPT_FILES[PROMPTS_ROOT / f"{key}.md"]
+    tail = PROMPT_FILES[PROMPTS_ROOT / "scenarios/next_step.md"]
     assert tail.strip() != ""
     assert seen.text == f"{body}\n\n{tail}"
 
