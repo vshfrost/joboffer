@@ -21,6 +21,7 @@ from infrastructure.templates.catalog import FileTemplates
 scenarios(
     "features/prompts_analysis.feature",
     "features/prompts_documents.feature",
+    "features/prompts_prep.feature",
 )
 
 APP = Path(__file__).resolve().parents[2]
