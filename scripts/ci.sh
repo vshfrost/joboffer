@@ -77,6 +77,37 @@ grep -qF "задай JOBOFFER_POSTGRES_PASSWORD в infra/.env" <<<"$out" || {
   exit 1
 }
 
+step "infra: порти dev-compose: без змінних як було, зі змінними JO_*_PORT змінюється лише хостовий порт, адреса 127.0.0.1"
+# --env-file /dev/null: результат не залежить від локального infra/.env. Очікування: сервіс=хостовий:контейнерний порт.
+check_ports() {
+  docker compose --env-file /dev/null -f infra/compose.yaml config --format json | python3 -c '
+import json, sys
+svc = json.load(sys.stdin)["services"]
+for arg in sys.argv[1:]:
+    name, ports = arg.split("=")
+    host, container = ports.split(":")
+    (port,) = svc[name]["ports"]
+    assert port["host_ip"] == "127.0.0.1", (name, port)
+    assert (port["published"], str(port["target"])) == (host, container), (name, port)
+' "$@"
+}
+export JOBOFFER_POSTGRES_PASSWORD=ci-config-check
+(
+  check_ports postgres=5432:5432 app=8797:8797 agent=8798:8798 web=5174:5174
+  export JO_POSTGRES_PORT=15432 JO_APP_PORT=18797 JO_AGENT_PORT=18798 JO_WEB_PORT=15174
+  check_ports postgres=15432:5432 app=18797:8797 agent=18798:8798 web=15174:5174
+  # Між собою сервіси ходять мережею compose (імʼя сервісу + порт контейнера), не через хост.
+  docker compose --env-file /dev/null -f infra/compose.yaml config --format json | python3 -c '
+import json, sys
+svc = json.load(sys.stdin)["services"]
+assert svc["web"]["environment"]["API_PROXY_TARGET"] == "http://app:8797", svc["web"]["environment"]
+assert svc["web"]["environment"]["AGENT_PROXY_TARGET"] == "http://agent:8798", svc["web"]["environment"]
+for name in ("app", "agent"):
+    assert "@postgres:5432/" in svc[name]["environment"]["JOBOFFER_DATABASE_URL"], name
+'
+)
+unset JOBOFFER_POSTGRES_PASSWORD
+
 step "infra: прод-compose валідний із шаблоном змінних і падає без кожної обовʼязкової змінної"
 docker compose -f infra/compose.prod.yaml --env-file infra/.env.prod.example config -q
 # Решта обовʼязкових змінних задана (dummy-значення), тож у помилці лишається підказка лише про $missing; compose
