@@ -40,8 +40,8 @@ JO_POSTGRES_PORT=15432 JO_APP_PORT=18797 JO_AGENT_PORT=18798 JO_WEB_PORT=15174 \
   docker compose -p joboffer-e2e -f infra/compose.yaml up -d --build
 ```
 
-Обмеження: `JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose жорстко `http://localhost:5174`, тож `pdf_url` у відповідях MCP
-вказує на типовий порт, а не на `JO_WEB_PORT`.
+`JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose дорівнює `http://localhost:<JO_WEB_PORT>`, тож `pdf_url` у відповідях MCP
+веде на порт веба цього стека. Адреси повернення Google (`infra/.env`) задай з тим самим портом.
 
 ## Web-клієнт
 
