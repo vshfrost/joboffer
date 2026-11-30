@@ -108,6 +108,14 @@ for name in ("app", "agent"):
 )
 unset JOBOFFER_POSTGRES_PASSWORD
 
+step "infra: JOBOFFER_WEB_PUBLIC_URL агента: типово :5174, зі змінною JO_WEB_PORT іде за портом веба"
+web_public_url() {
+  JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose --env-file /dev/null -f infra/compose.yaml config --format json |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["agent"]["environment"]["JOBOFFER_WEB_PUBLIC_URL"])'
+}
+[[ "$(web_public_url)" == "http://localhost:5174" ]] || { echo "типовий JOBOFFER_WEB_PUBLIC_URL агента не http://localhost:5174" >&2; exit 1; }
+[[ "$(JO_WEB_PORT=15174 web_public_url)" == "http://localhost:15174" ]] || { echo "JOBOFFER_WEB_PUBLIC_URL агента не йде за JO_WEB_PORT" >&2; exit 1; }
+
 step "infra: прод-compose валідний із шаблоном змінних і падає без кожної обовʼязкової змінної"
 docker compose -f infra/compose.prod.yaml --env-file infra/.env.prod.example config -q
 # Решта обовʼязкових змінних задана (dummy-значення), тож у помилці лишається підказка лише про $missing; compose
