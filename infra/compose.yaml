@@ -79,7 +79,7 @@ services:
       JOBOFFER_GOOGLE_GATE_REDIRECT_URI: ${JOBOFFER_GOOGLE_GATE_REDIRECT_URI:-}
       JOBOFFER_AUTH_STATE_SECRET: ${JOBOFFER_AUTH_STATE_SECRET:-}
       # Адреса вебу, з якої відкриваються PDF (`pdf_url` у відповідях MCP); у dev — Vite.
-      JOBOFFER_WEB_PUBLIC_URL: http://localhost:5174
+      JOBOFFER_WEB_PUBLIC_URL: http://localhost:${JO_WEB_PORT:-5174}
     # Агент пише PDF версій документів.
     volumes:
       - documents-data:/data/documents
