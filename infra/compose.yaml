@@ -1,7 +1,7 @@
 # Dev-стек joboffer. Запуск із кореня репо:
 #   docker compose -f infra/compose.yaml up -d --build
-# Усі порти опубліковані тільки на 127.0.0.1. Хостові порти змінюються через JO_POSTGRES_PORT, JO_APP_PORT,
-# JO_AGENT_PORT, JO_WEB_PORT (див. docs/development.md); порти в контейнерах незмінні.
+# Усі порти опубліковані тільки на 127.0.0.1. Хостові порти змінюються через JOBOFFER_POSTGRES_PORT, JOBOFFER_APP_PORT,
+# JOBOFFER_AGENT_PORT, JOBOFFER_WEB_PORT (див. docs/development.md); порти в контейнерах незмінні.
 # Пароль БД — з infra/.env (шаблон .env.example); файл не комітиться.
 name: joboffer-dev
 
