@@ -29,6 +29,20 @@ Dev-стек `infra/compose.yaml` (проєкт `joboffer-dev`, усі порт�
 `agent` (`:8798`), `web` (Vite, `:5174`) і одноразові `sources` та `mailsync` (див. [sources.md](sources.md), [mail.md](mail.md)).
 Пароль БД — у `infra/.env` (шаблон `infra/.env.example`), файл не комітиться.
 
+### Другий стек на інших портах
+Хостові порти dev-стека задають змінні (у дужках типове значення): `JOBOFFER_POSTGRES_PORT` (5432), `JOBOFFER_APP_PORT` (8797),
+`JOBOFFER_AGENT_PORT` (8798), `JOBOFFER_WEB_PORT` (5174). Змінюється лише порт на хості; адреса прив'язки завжди `127.0.0.1`, порти
+в контейнерах і звернення сервісів одне до одного (`web` → `app:8797`, `agent:8798`) не змінюються. Другому стеку
+потрібне власне імʼя проєкту, щоб не збігалися контейнери й томи:
+
+```bash
+JOBOFFER_POSTGRES_PORT=15432 JOBOFFER_APP_PORT=18797 JOBOFFER_AGENT_PORT=18798 JOBOFFER_WEB_PORT=15174 \
+  docker compose -p joboffer-e2e -f infra/compose.yaml up -d --build
+```
+
+`JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose дорівнює `http://localhost:<JOBOFFER_WEB_PORT>`, тож `pdf_url` у відповідях MCP
+веде на порт веба цього стека. Адреси повернення Google (`infra/.env`) задай з тим самим портом.
+
 ## Web-клієнт
 
 `web/` — React SPA зі своєю гексагональною розкладкою (`src/{domain,application,ports,infrastructure,ui,bootstrap}`);

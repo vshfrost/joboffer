@@ -1,6 +1,7 @@
 # Dev-стек joboffer. Запуск із кореня репо:
 #   docker compose -f infra/compose.yaml up -d --build
-# Усі порти опубліковані тільки на 127.0.0.1.
+# Усі порти опубліковані тільки на 127.0.0.1. Хостові порти змінюються через JOBOFFER_POSTGRES_PORT, JOBOFFER_APP_PORT,
+# JOBOFFER_AGENT_PORT, JOBOFFER_WEB_PORT (див. docs/development.md); порти в контейнерах незмінні.
 # Пароль БД — з infra/.env (шаблон .env.example); файл не комітиться.
 name: joboffer-dev
 
@@ -13,7 +14,7 @@ services:
       POSTGRES_PASSWORD: ${JOBOFFER_POSTGRES_PASSWORD:?задай JOBOFFER_POSTGRES_PASSWORD в infra/.env}
     volumes:
       - postgres-data:/var/lib/postgresql
-    ports: ["127.0.0.1:5432:5432"]
+    ports: ["127.0.0.1:${JOBOFFER_POSTGRES_PORT:-5432}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U joboffer -d joboffer"]
       interval: 5s
@@ -50,7 +51,7 @@ services:
       - documents-data:/data/documents:ro
     depends_on:
       postgres: { condition: service_healthy }
-    ports: ["127.0.0.1:8797:8797"]
+    ports: ["127.0.0.1:${JOBOFFER_APP_PORT:-8797}:8797"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8797/healthz')"]
       interval: 10s
@@ -78,13 +79,13 @@ services:
       JOBOFFER_GOOGLE_GATE_REDIRECT_URI: ${JOBOFFER_GOOGLE_GATE_REDIRECT_URI:-}
       JOBOFFER_AUTH_STATE_SECRET: ${JOBOFFER_AUTH_STATE_SECRET:-}
       # Адреса вебу, з якої відкриваються PDF (`pdf_url` у відповідях MCP); у dev — Vite.
-      JOBOFFER_WEB_PUBLIC_URL: http://localhost:5174
+      JOBOFFER_WEB_PUBLIC_URL: http://localhost:${JOBOFFER_WEB_PORT:-5174}
     # Агент пише PDF версій документів.
     volumes:
       - documents-data:/data/documents
     depends_on:
       app: { condition: service_healthy }
-    ports: ["127.0.0.1:8798:8798"]
+    ports: ["127.0.0.1:${JOBOFFER_AGENT_PORT:-8798}:8798"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8798/healthz')"]
       interval: 10s
@@ -142,7 +143,7 @@ services:
     environment:
       API_PROXY_TARGET: http://app:8797  # Vite проксіює /api на бекенд
       AGENT_PROXY_TARGET: http://agent:8798  # … а /mcp і /.well-known/oauth-* — на агента: dev = один origin, як у проді
-    ports: ["127.0.0.1:5174:5174"]
+    ports: ["127.0.0.1:${JOBOFFER_WEB_PORT:-5174}:5174"]
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5174/"]
       interval: 5s
