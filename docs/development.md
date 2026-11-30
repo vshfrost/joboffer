@@ -36,9 +36,15 @@ Dev-стек `infra/compose.yaml` (проєкт `joboffer-dev`, усі порт�
 потрібне власне імʼя проєкту, щоб не збігалися контейнери й томи:
 
 ```bash
-JOBOFFER_POSTGRES_PORT=15432 JOBOFFER_APP_PORT=18797 JOBOFFER_AGENT_PORT=18798 JOBOFFER_WEB_PORT=15174 \
+JOBOFFER_POSTGRES_PORT=18432 JOBOFFER_APP_PORT=18797 JOBOFFER_AGENT_PORT=18798 JOBOFFER_WEB_PORT=18174 \
   docker compose -p joboffer-e2e -f infra/compose.yaml up -d --build
 ```
+
+На homeserver агентові дозволені лише хостові порти 18000–18999; вільні дивись `ss -ltn`.
+
+Перед `up` створи `infra/.env`: `cp infra/.env.example infra/.env` і впиши тестовий (не справжній) `JOBOFFER_POSTGRES_PASSWORD`.
+Без нього compose зупиняється з `задай JOBOFFER_POSTGRES_PASSWORD`. Змінні Google необовʼязкові. Після тестів прибери стек
+разом з томами: `docker compose -p joboffer-e2e -f infra/compose.yaml down -v`.
 
 `JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose дорівнює `http://localhost:<JOBOFFER_WEB_PORT>`, тож `pdf_url` у відповідях MCP
 веде на порт веба цього стека. Адреси повернення Google (`infra/.env`) задай з тим самим портом.
