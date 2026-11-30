@@ -94,7 +94,7 @@ for arg in sys.argv[1:]:
 export JOBOFFER_POSTGRES_PASSWORD=ci-config-check
 (
   check_ports postgres=5432:5432 app=8797:8797 agent=8798:8798 web=5174:5174
-  export JO_POSTGRES_PORT=15432 JO_APP_PORT=18797 JO_AGENT_PORT=18798 JO_WEB_PORT=15174
+  export JOBOFFER_POSTGRES_PORT=15432 JOBOFFER_APP_PORT=18797 JOBOFFER_AGENT_PORT=18798 JOBOFFER_WEB_PORT=15174
   check_ports postgres=15432:5432 app=18797:8797 agent=18798:8798 web=15174:5174
   # Між собою сервіси ходять мережею compose (імʼя сервісу + порт контейнера), не через хост.
   docker compose --env-file /dev/null -f infra/compose.yaml config --format json | python3 -c '
@@ -108,13 +108,13 @@ for name in ("app", "agent"):
 )
 unset JOBOFFER_POSTGRES_PASSWORD
 
-step "infra: JOBOFFER_WEB_PUBLIC_URL агента: типово :5174, зі змінною JO_WEB_PORT іде за портом веба"
+step "infra: JOBOFFER_WEB_PUBLIC_URL агента: типово :5174, зі змінною JOBOFFER_WEB_PORT іде за портом веба"
 web_public_url() {
   JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose --env-file /dev/null -f infra/compose.yaml config --format json |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["agent"]["environment"]["JOBOFFER_WEB_PUBLIC_URL"])'
 }
 [[ "$(web_public_url)" == "http://localhost:5174" ]] || { echo "типовий JOBOFFER_WEB_PUBLIC_URL агента не http://localhost:5174" >&2; exit 1; }
-[[ "$(JO_WEB_PORT=15174 web_public_url)" == "http://localhost:15174" ]] || { echo "JOBOFFER_WEB_PUBLIC_URL агента не йде за JO_WEB_PORT" >&2; exit 1; }
+[[ "$(JOBOFFER_WEB_PORT=15174 web_public_url)" == "http://localhost:15174" ]] || { echo "JOBOFFER_WEB_PUBLIC_URL агента не йде за JOBOFFER_WEB_PORT" >&2; exit 1; }
 
 step "infra: прод-compose валідний із шаблоном змінних і падає без кожної обовʼязкової змінної"
 docker compose -f infra/compose.prod.yaml --env-file infra/.env.prod.example config -q
