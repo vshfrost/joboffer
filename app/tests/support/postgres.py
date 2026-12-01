@@ -17,6 +17,9 @@ from tests.support.postgres_port import postgres_host_binding
 
 POSTGRES_IMAGE = "postgres:18.6-trixie"  # той самий тег, що в infra/compose.yaml
 MIGRATIONS_TABLE = "alembic_version"
+FAST_SETTINGS = (
+    "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+)
 
 
 async def _prepare(url: str) -> str:
@@ -44,6 +47,9 @@ def database() -> Iterator[tuple[str, str]]:
     host_binding = postgres_host_binding(os.environ.get("PYTEST_XDIST_WORKER"))
     with io_allowed():  # Docker-клієнт читає файли й сокет, міграції — файли
         pg = PostgresContainer(POSTGRES_IMAGE, driver="psycopg")
+        # Тестова база одноразова: дані в пам'яті й без fsync — сценарії фіксують транзакції тисячі разів.
+        pg.with_tmpfs_mount("/var/lib/postgresql")
+        pg.with_command(FAST_SETTINGS)
         # with_bind_ports приймає лише порт, а docker-py — і (адреса, порт): так порт не відкривається на 0.0.0.0.
         ports: dict[str, Any] = pg.ports
         ports["5432/tcp"] = host_binding
