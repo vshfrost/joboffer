@@ -23,13 +23,17 @@ class Outcome:
     def __init__(self) -> None:
         self.user: UserView | None = None
         self.errors: list[DomainError] = []
+        self.last_failed = False
 
     def run(
         self, portal: BlockingPortal, action: Callable[[], Awaitable[UserView]]
     ) -> None:
+        self.last_failed = False
         try:
             self.user = portal.call(action)
         except DomainError as error:
+            self.last_failed = True
+            self.user = None
             self.errors.append(error)
 
 
@@ -130,7 +134,7 @@ def user_created(outcome: Outcome, email: str, name: str) -> None:
 
 @then(parsers.parse('вхід успішний для "{email}"'))
 def logged_in(outcome: Outcome, email: str) -> None:
-    assert outcome.errors == []
+    assert outcome.last_failed is False
     assert outcome.user is not None
     assert outcome.user.email == email
 

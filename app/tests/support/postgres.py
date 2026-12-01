@@ -42,11 +42,11 @@ async def _prepare(url: str) -> str:
 def database() -> Iterator[tuple[str, str]]:
     """(URL бази, усі її таблиці). Порт фіксований, лише на 127.0.0.1."""
     host_binding = postgres_host_binding(os.environ.get("PYTEST_XDIST_WORKER"))
-    pg = PostgresContainer(POSTGRES_IMAGE, driver="psycopg")
-    # with_bind_ports приймає лише порт, а docker-py — і (адреса, порт): так порт не відкривається на 0.0.0.0.
-    ports: dict[str, Any] = pg.ports
-    ports["5432/tcp"] = host_binding
     with io_allowed():  # Docker-клієнт читає файли й сокет, міграції — файли
+        pg = PostgresContainer(POSTGRES_IMAGE, driver="psycopg")
+        # with_bind_ports приймає лише порт, а docker-py — і (адреса, порт): так порт не відкривається на 0.0.0.0.
+        ports: dict[str, Any] = pg.ports
+        ports["5432/tcp"] = host_binding
         pg.start()
         url = pg.get_connection_url()
         tables = anyio.run(_prepare, url)

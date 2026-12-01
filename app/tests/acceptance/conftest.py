@@ -16,6 +16,7 @@ from tests.support.core_conftest import (
     ids,
     portal,
 )
+from tests.support.database import Database
 from tests.support.isolation import database_allowed
 from tests.support.postgres import database_address
 
@@ -24,6 +25,7 @@ __all__ = [
     "_warm_up_anyio",
     "_warm_up_hypothesis",
     "clock",
+    "db",
     "ids",
     "portal",
     "uow_factory",
@@ -48,3 +50,8 @@ def uow_factory(
             yield unit_of_work_factory(engine)
         finally:
             portal.call(engine.dispose)
+
+
+@pytest.fixture
+def db(portal: BlockingPortal, uow_factory: UnitOfWorkFactory) -> Database:
+    return Database(portal, uow_factory)
