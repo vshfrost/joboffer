@@ -14,7 +14,7 @@ from domain.identity.ids import UserId
 from domain.prep.ids import AnswerId, QuestionId
 from domain.prep.quiz import Answer, NewQuestion, PastAnswer, PrepQuestion, Schedule
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW
+from tests.integration.jobs_support import ALICE, BOB, NOW
 from tests.integration.test_prep_plan_repository import _topic_for
 from tests.integration.test_prep_repository import _id, _run, uow
 

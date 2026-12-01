@@ -13,7 +13,7 @@ from domain.mail.inbox import DroppedSummary, MailPage, MailQuery, StoredMail
 from domain.mail.mail import DroppedRecord, DropReason, MailCategory
 from domain.mail.sender_auth import SenderAuth
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB
+from tests.integration.jobs_support import ALICE, BOB
 from tests.integration.test_mail_repository import (
     NOW,
     VERIFIED,

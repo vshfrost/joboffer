@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from domain.jobs.ids import JobId
 from domain.jobs.job import NewJob
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, uow
 from tests.integration.test_sources_repository import Db, db
 
 __all__ = ["db", "uow"]

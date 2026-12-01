@@ -13,7 +13,7 @@ from domain.prep.ids import StepId
 from domain.prep.plan import NewStep, Resource, StepKind
 from domain.prep.topic import PrepTopic
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW
+from tests.integration.jobs_support import ALICE, BOB, NOW
 from tests.integration.test_prep_repository import (
     _all,
     _id,

@@ -24,7 +24,7 @@ from domain.shared.errors import NotFound
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.pdf.files import FileDocuments
 from infrastructure.system import RandomTokens
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, posting, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, posting, uow
 from tests.support.clock import FakeClock
 
 __all__ = ["uow"]

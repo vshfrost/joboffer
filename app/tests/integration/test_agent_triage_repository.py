@@ -15,7 +15,7 @@ from domain.triage.ids import TriageId
 from domain.triage.scoring import inputs_hash
 from domain.triage.triage import TriageEntry, TriageSource, TriageVerdict
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, uow
 from tests.integration.test_triage_repository import (
     _add,
     _apply,
