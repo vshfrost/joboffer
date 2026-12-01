@@ -1,9 +1,10 @@
 """Транспортні тести: справжній застосунок (HTTP і MCP) на тому ж Postgres, що й сценарії Gherkin."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal
 from fastapi.testclient import TestClient
@@ -11,11 +12,15 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from application.contracts.identity import CreateUser
+from bootstrap.agent import create_agent_app
 from bootstrap.api import create_app
+from bootstrap.container import Container
 from bootstrap.settings import Settings
 from infrastructure.db.engine import create_engine
 from tests.support.altcha import TEST_KEY
 from tests.support.core_conftest import portal
+from tests.transport.agent import BASE, OTHER_PASSWORD, PASSWORD, Agent
 from tests.transport.support import MAILBOX, User
 
 __all__ = ["portal"]
@@ -82,3 +87,38 @@ def web(engine: AsyncEngine, database_url: str) -> Iterator[WebFactory]:
 @pytest.fixture
 def alice(web: WebFactory) -> User:
     return User(web(), "alice@example.com")
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+async def agent(engine: AsyncEngine, database_url: str) -> AsyncIterator[Agent]:
+    """Агент зі стандартним набором тулів: так він і запускається; два користувачі."""
+    app = create_agent_app(
+        Settings(
+            environment="test",
+            database_url=database_url,
+            web_public_url=BASE,
+            mail_address=MAILBOX,
+        )
+    )
+    container: Container = app.state.container
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url=BASE
+        ) as http,
+    ):
+        user_ids = {}
+        for email, password in (
+            ("taras@example.com", PASSWORD),
+            ("katya@example.com", OTHER_PASSWORD),
+        ):
+            created = await container.identity.create_user(
+                CreateUser(email=email, display_name="Користувач", password=password)
+            )
+            user_ids[email] = created.id
+        yield Agent(app, http, container, user_ids)
