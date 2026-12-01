@@ -19,13 +19,19 @@ app/bootstrap/       єдине місце, де все з'єднується (s
 ```
 app/tests/
   unit/          domain без IO (детермінований час і ID, заборона мережі й файлів); поведінку use case-ів описують сценарії в acceptance/, не unit-тести
-  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч
+  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч; без мережі й файлів, але з Postgres там, де кроки просять фікстуру `uow_factory`
   composition/   публічний API Settings (prod-гард, сесії)
   contracts/     адаптери й текстові артефакти без БД: Gmail, PDF, джерела, схеми MCP-тулів, промпти, шаблони, compose і Caddyfile
   integration/   справжні зовнішні сервіси: Postgres через testcontainers (репозиторії, HTTP, MCP-тули, міграції)
   e2e/           застосунок наскрізь через транспорти, без БД
-  support/       in-memory адаптери й фікстури для core-тестів
+  support/       in-memory адаптери й фікстури для core-тестів; `postgres.py` — Postgres на воркер xdist
 ```
+
+Сценарії на Postgres (identity, sessions, signup, signup_invites, google_login, oauth, onboarding, profile, jobs) беруть
+`UnitOfWorkFactory` з фікстури `uow_factory` (`tests/acceptance/conftest.py`): перед сценарієм усі таблиці порожні (один
+`TRUNCATE … CASCADE`), заборона IO знята лише для з'єднання з цією базою. Решта сценаріїв ще на in-memory адаптерах
+(`tests/support/<контекст>.py`) і переходять по контекстах. Нова поведінка репозиторію — рядок сценарію, а не тест у `integration/`.
+Щоб побачити, що лежить у базі (кількість рядків, дайджести), крок бере фікстуру `db` (`tests/support/database.py`).
 
 Кроки pytest-bdd синхронні; async use case викликається через фікстуру `portal`:
 `portal.call(use_case, command)`.
@@ -52,6 +58,6 @@ app/application/ports/<контекст>.py       репозиторій і unit
 app/application/<контекст>/use_cases.py   єдине місце правил
 app/infrastructure/db/<контекст>/         таблиця й репозиторій
 app/infrastructure/http/<контекст>.py     запит → команда → use case → відповідь
-app/tests/support/<контекст>.py           in-memory адаптери для core-тестів
-app/tests/acceptance/features/            правила без бази (BDD, `# language: uk`)
+app/tests/support/<контекст>.py           in-memory адаптери для сценаріїв, які ще не на Postgres
+app/tests/acceptance/features/            правила (BDD, `# language: uk`)
 ```
