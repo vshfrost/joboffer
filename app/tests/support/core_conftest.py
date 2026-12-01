@@ -10,7 +10,6 @@ from hypothesis import strategies as st
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
 from tests.support.isolation import deny_io
-from tests.support.postgres import database_address
 
 # Hypothesis без бази прикладів на диску й з відтворюваним порядком.
 settings.register_profile("core", database=None, derandomize=True)
@@ -44,15 +43,8 @@ def _warm_up_anyio() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _core_denies_io(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[None]:
-    """Заборона IO. Тест, що просить `uow_factory`, може підключатися лише до свого Postgres."""
-    database = None
-    if "uow_factory" in request.fixturenames:
-        # Контейнер стартує (і мігрує) до заборони: його запуск потребує сокета Docker.
-        database = database_address(request.getfixturevalue("database_url"))
-    with deny_io(monkeypatch, database):
+def _core_denies_io(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    with deny_io(monkeypatch):
         yield
 
 

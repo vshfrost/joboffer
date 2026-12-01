@@ -16,6 +16,8 @@ from tests.support.core_conftest import (
     ids,
     portal,
 )
+from tests.support.isolation import database_allowed
+from tests.support.postgres import database_address
 
 __all__ = [
     "_core_denies_io",
@@ -40,6 +42,9 @@ def uow_factory(
         async with engine.begin() as conn:
             await conn.execute(text(f"TRUNCATE {tables} CASCADE"))
 
-    portal.call(truncate)
-    yield unit_of_work_factory(engine)
-    portal.call(engine.dispose)
+    with database_allowed(database_address(url)):
+        portal.call(truncate)
+        try:
+            yield unit_of_work_factory(engine)
+        finally:
+            portal.call(engine.dispose)

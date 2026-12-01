@@ -12,6 +12,7 @@ from testcontainers.community.postgres import PostgresContainer
 
 from infrastructure.db.engine import create_engine
 from infrastructure.db.migrate import upgrade
+from tests.support.isolation import io_allowed
 from tests.support.postgres_port import postgres_host_binding
 
 POSTGRES_IMAGE = "postgres:18.6-trixie"  # той самий тег, що в infra/compose.yaml
@@ -45,9 +46,15 @@ def database() -> Iterator[tuple[str, str]]:
     # with_bind_ports приймає лише порт, а docker-py — і (адреса, порт): так порт не відкривається на 0.0.0.0.
     ports: dict[str, Any] = pg.ports
     ports["5432/tcp"] = host_binding
-    with pg:
+    with io_allowed():  # Docker-клієнт читає файли й сокет, міграції — файли
+        pg.start()
         url = pg.get_connection_url()
-        yield url, anyio.run(_prepare, url)
+        tables = anyio.run(_prepare, url)
+    try:
+        yield url, tables
+    finally:
+        with io_allowed():
+            pg.stop()
 
 
 @pytest.fixture(scope="session")
