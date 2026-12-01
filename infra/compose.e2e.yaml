@@ -1,0 +1,41 @@
+# Стек для браузерних E2E (e2e/): поверх infra/compose.yaml, web — справжній образ (Caddy зі збіркою SPA), не Vite.
+#   JOBOFFER_POSTGRES_PASSWORD=… JOBOFFER_WEB_PORT=18174 \
+#     docker compose -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml up -d --build --wait
+# Назовні — лише порт веба (127.0.0.1): postgres, app і agent на хост не публікуються, тож не займають порти робочого стека.
+# Запускає все це scripts/e2e.sh.
+services:
+  postgres:
+    ports: !reset []
+  app:
+    ports: !reset []
+    environment:
+      JOBOFFER_SIGNUP_MODE: closed  # реєстрація потребує пошти й ALTCHA; E2E входить існуючим користувачем
+    healthcheck:
+      # CMD-SHELL замість CMD: Podman розбиває аргумент `python -c "import …; …"` по `;`, і перевірка завжди падає.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8797/healthz')\""]
+  agent:
+    ports: !reset []
+    environment:
+      JOBOFFER_WEB_PUBLIC_URL: http://localhost:${JOBOFFER_WEB_PORT:-5174}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8798/healthz')\""]
+  web:
+    image: joboffer-web:e2e
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+    user: !reset null
+    working_dir: !reset null
+    volumes: !reset []
+    command: !reset null
+    environment: !reset {}
+    ports: !override
+      - "127.0.0.1:${JOBOFFER_WEB_PORT:-5174}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      app: { condition: service_healthy }
+      agent: { condition: service_healthy }
