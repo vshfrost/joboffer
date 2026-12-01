@@ -1,5 +1,5 @@
-# Той самий scripts/ci.sh, що й локально: три паралельні job запускають його частини app / web / infra
-# (без аргументу локально він проганяє всі три). Секретів не використовує.
+# Той самий scripts/ci.sh, що й локально: чотири паралельні job запускають його частини app / web / infra / e2e
+# (без аргументу локально він проганяє всі чотири). Секретів не використовує.
 name: CI
 
 on:
@@ -48,3 +48,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: CI infra
         run: scripts/ci.sh infra
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Chromium із системними бібліотеками (на раннері є sudo); решту (залежності npm, стек, тести) робить крок нижче.
+      - name: Chromium system libraries
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: CI e2e
+        run: scripts/ci.sh e2e
