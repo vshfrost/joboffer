@@ -42,6 +42,10 @@ JOBOFFER_POSTGRES_PORT=18432 JOBOFFER_APP_PORT=18797 JOBOFFER_AGENT_PORT=18798 J
 
 На homeserver агентові дозволені лише хостові порти 18000–18999; вільні дивись `ss -ltn`.
 
+Postgres для integration-тестів (`app/tests/integration/conftest.py`) публікується на `127.0.0.1:18440+N`, де `N` — номер
+воркера xdist (`gw0` → 18440, без xdist → 18440). Блок joboffer — 18440–18459, тож воркерів не більше 20; більше — помилка
+з назвою блоку. Не займай ці порти в dev-стеку (він використовує 18432, 18797, 18798, 18174).
+
 Перед `up` створи `infra/.env`: `cp infra/.env.example infra/.env` і впиши тестовий (не справжній) `JOBOFFER_POSTGRES_PASSWORD`.
 Без нього compose зупиняється з `задай JOBOFFER_POSTGRES_PASSWORD`. Змінні Google необовʼязкові. Після тестів прибери стек
 разом з томами: `docker compose -p joboffer-e2e -f infra/compose.yaml down -v`.
