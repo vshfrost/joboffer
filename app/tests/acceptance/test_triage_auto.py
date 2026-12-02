@@ -1,11 +1,11 @@
-"""Кроки для features/triage_auto.feature: тріаж за правилами (cron без LLM) через in-memory адаптери.
+"""Кроки для features/triage_auto.feature: тріаж за правилами (cron без LLM) на Postgres.
 
 Користувач — за іменем у родовому відмінку чи називному: `"Богдан"` і `"Богдана"` — один і той самий
 (ім'я зводиться до називного словником `NOMINATIVE`). Вакансія — за номером на користувача."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -17,20 +17,27 @@ from application.triage.auto import (
     AutoTriageUseCases,
     ComparisonReport,
 )
-from domain.analysis.analysis import Analysis, JobAnalysis
-from domain.facts.fact import Fact, FactKind
+from domain.analysis.analysis import JobAnalysis
+from domain.analysis.ids import AnalysisId
+from domain.applications.application import (
+    ApplicationChannel,
+    ApplicationStatus,
+    NewApplication,
+)
+from domain.facts.fact import FactKind, NewFact
 from domain.facts.ids import FactId
 from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from domain.jobs.job import NewJob
 from domain.profile.modes import Seniority, WorkMode
 from domain.profile.profile import Profile
-from domain.triage.triage import Triage, TriageSource, TriageVerdict
+from domain.triage.ids import TriageId
+from domain.triage.triage import Triage, TriageEntry, TriageSource, TriageVerdict
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.facts import Store as FactStore
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
-from tests.support.triage import AutoRun, InMemoryAutoTriageUnitOfWork
+from tests.support.users import create_user
 
 scenarios("features/triage_auto.feature")
 
@@ -44,40 +51,102 @@ def nominative(name: str) -> str:
     return NOMINATIVE.get(name, name)
 
 
+class FlakyTriage:
+    """Репозиторій тріажу, що падає на збереженні для вибраних користувачів, як збій бази."""
+
+    def __init__(self, inner: Any, failing: set[UserId]) -> None:
+        self._inner = inner
+        self._failing = failing
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def save_auto(self, user_id: UserId, *args: Any) -> None:
+        if user_id in self._failing:
+            raise RuntimeError("Збій бази")
+        await self._inner.save_auto(user_id, *args)
+
+
+class FlakyUnitOfWork:
+    def __init__(self, inner: Any, failing: set[UserId]) -> None:
+        self._inner = inner
+        self._failing = failing
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    @property
+    def triage(self) -> FlakyTriage:
+        return FlakyTriage(self._inner.triage, self._failing)
+
+    async def __aenter__(self) -> FlakyUnitOfWork:
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        await self._inner.__aexit__(*exc)
+
+
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = Store.empty()
-        self.profiles: dict[UserId, Profile] = {}
-        self.facts = FactStore.empty()
-        self.run_state = AutoRun()
+        self.uow_factory = uow_factory
+        self.db = db
+        self.failing: set[UserId] = set()
+        self.bare_jobs = 0
+        self.lock_holder: Any = None
         self.users: dict[str, UserId] = {}
         self.run_report: AutoTriageReport | None = None
         self.comparison: ComparisonReport | None = None
         self.auto = AutoTriageUseCases(
-            lambda: InMemoryAutoTriageUnitOfWork(
-                self.store, self.profiles, self.facts, self.run_state
-            ),
+            lambda: FlakyUnitOfWork(uow_factory(), self.failing),
             clock,
             ids,
         )
+
+    def hold_lock(self) -> None:
+        """Інший прогін тримає лок: відкрита транзакція з advisory-локом, доки сценарій не закінчиться."""
+
+        async def hold() -> Any:
+            holder = self.uow_factory()
+            await holder.__aenter__()
+            assert await holder.triage.lock()
+            return holder
+
+        self.lock_holder = self.portal.call(hold)
+
+    def release_lock(self) -> None:
+        if self.lock_holder is not None:
+            self.portal.call(self.lock_holder.__aexit__, None, None, None)
 
     def user(self, name: str) -> UserId:
         return self.users[nominative(name)]
 
     def add_user(self, name: str) -> None:
-        self.users[name] = UserId(self.ids.new())
+        user_id = UserId(self.ids.new())
+        create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
+        self.users[name] = user_id
+
+    def add_bare_job(self, user: UserId) -> int:
+        """Вакансія без вимог; текст різний, бо база не пускає двох однакових вакансій користувача."""
+        self.bare_jobs += 1
+        return self.add_job(user, f"Great job. Number {self.bare_jobs}.")
 
     def add_job(self, user: UserId, text: str | None, title: str = "Engineer") -> int:
         """Вакансія користувача; кожна на хвилину новіша за попередню."""
         self.clock.advance(timedelta(minutes=1))
 
         async def run() -> int:
-            async with InMemoryJobUnitOfWork(self.store) as uow:
+            async with self.uow_factory() as uow:
                 number = await uow.jobs.add(
                     user,
                     JobId(self.ids.new()),
@@ -90,24 +159,48 @@ class World:
         return self.portal.call(run)
 
     def add_fact(self, user: UserId, text: str, confirmed: bool) -> None:
-        number = 1 + sum(1 for owner, _ in self.facts.facts if owner == user)
-        self.facts.facts[(user, number)] = Fact(
-            FactId(self.ids.new()),
-            number,
-            FactKind.SKILL,
-            text,
-            confirmed,
-            self.clock.now(),
-            self.clock.now(),
-        )
+        async def run() -> None:
+            async with self.uow_factory() as uow:
+                added = await uow.facts.add(
+                    user,
+                    FactId(self.ids.new()),
+                    NewFact.parse(kind=FactKind.SKILL.value, text=text),
+                    self.clock.now(),
+                )
+                if confirmed:
+                    await uow.facts.confirm(user, [added.number], self.clock.now())
+                await uow.commit()
+
+        self.portal.call(run)
+
+    def job_id(self, user: UserId, number: int) -> Any:
+        async def run() -> Any:
+            async with self.uow_factory() as uow:
+                job = await uow.jobs.get(user, number)
+                assert job is not None
+                return job.id
+
+        return self.portal.call(run)
 
     def triaged(self, user: UserId, number: int) -> Triage | None:
-        return self.store.triage.get((user, number))
+        async def run() -> Triage | None:
+            async with self.uow_factory() as uow:
+                return await uow.jobs.get_triage(user, number)
+
+        return self.portal.call(run)
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> Iterator[World]:
+    held = World(portal, clock, ids, uow_factory, db)
+    yield held
+    held.release_lock()
 
 
 def requirements(items: str) -> str:
@@ -141,37 +234,97 @@ def _job_with(world: World, name: str, items: str) -> None:
 
 @given(parsers.parse('у "{name}" є вакансія без вимог'))
 def _job_bare(world: World, name: str) -> None:
-    world.add_job(world.user(name), "Great job.")
+    world.add_bare_job(world.user(name))
 
 
 @given(parsers.parse('у "{name}" є {count:d} вакансій без вимог'))
 def _jobs_bare(world: World, name: str, count: int) -> None:
     for _ in range(count):
-        world.add_job(world.user(name), "Great job.")
+        world.add_bare_job(world.user(name))
 
 
 @given(parsers.parse('агент оцінив вакансію {number:d} "{name}" скором {score:d}'))
 def _agent_triage(world: World, number: int, name: str, score: int) -> None:
-    world.store.triage[(world.user(name), number)] = Triage(
-        number, score, TriageVerdict.ANALYSE, "Claude: add", world.clock.now()
-    )
+    user = world.user(name)
+    entry = TriageEntry(number, score, TriageVerdict.ANALYSE, "Claude: add")
+    job_id = world.job_id(user, number)
+
+    async def run() -> None:
+        async with world.uow_factory() as uow:
+            await uow.triage.save(
+                user, [(TriageId(world.ids.new()), job_id, entry)], world.clock.now()
+            )
+            await uow.commit()
+
+    world.portal.call(run)
 
 
 @given(parsers.parse('вакансія {number:d} "{name}" має аналіз зі скором {score:d}'))
 def _analysis(world: World, number: int, name: str, score: int) -> None:
-    world.store.analyses[(world.user(name), number)] = Analysis(
-        number, JobAnalysis(score=score, summary="S."), (), world.clock.now()
+    user = world.user(name)
+    job_id = world.job_id(user, number)
+
+    async def run() -> None:
+        async with world.uow_factory() as uow:
+            await uow.analyses.save(
+                user,
+                AnalysisId(world.ids.new()),
+                job_id,
+                JobAnalysis(score=score, summary="S."),
+                (),
+                world.clock.now(),
+            )
+            await uow.commit()
+
+    world.portal.call(run)
+
+
+@given(parsers.parse('у "{name}" є вакансія без тексту'))
+def _job_without_text(world: World, name: str) -> None:
+    world.add_job(world.user(name), None, "Alert")
+
+
+@given(parsers.parse('вакансію {number:d} "{name}" приховано'))
+def _hidden(world: World, number: int, name: str) -> None:
+    user = world.user(name)
+
+    async def run() -> None:
+        async with world.uow_factory() as uow:
+            await uow.jobs.dismiss(user, [number], "не цікаво", world.clock.now())
+            await uow.commit()
+
+    world.portal.call(run)
+
+
+@given(
+    parsers.parse('вакансію {number:d} "{name}" закрито подачею у статусі "{status}"')
+)
+def _application(world: World, number: int, name: str, status: str) -> None:
+    user = world.user(name)
+    details = NewApplication(
+        applied_on=date(2026, 1, 1), channel=ApplicationChannel.EMAIL
     )
+
+    async def run() -> None:
+        async with world.uow_factory() as uow:
+            now = world.clock.now()
+            await uow.applications.save(user, number, details, now)
+            await uow.applications.set_status(
+                user, number, ApplicationStatus(status), now
+            )
+            await uow.commit()
+
+    world.portal.call(run)
 
 
 @given("інший прогін тримає лок")
 def _locked(world: World) -> None:
-    world.run_state.locked = True
+    world.hold_lock()
 
 
 @given(parsers.parse('збій бази для "{name}"'))
 def _failing(world: World, name: str) -> None:
-    world.run_state.failing = {world.user(name)}
+    world.failing = {world.user(name)}
 
 
 # --- дії ---------------------------------------------------------------------------------------
@@ -253,7 +406,12 @@ def _no_triage(world: World, number: int, name: str) -> None:
 @then(parsers.parse('у "{name}" оцінено {count:d} вакансій'))
 def _count(world: World, name: str, count: int) -> None:
     user = world.user(name)
-    assert sum(1 for owner, _ in world.store.triage if owner == user) == count
+    assert (
+        world.db.scalar(
+            "SELECT count(*) FROM job_triage WHERE user_id = :user", user=user.value
+        )
+        == count
+    )
 
 
 def comparison(world: World) -> ComparisonReport:
@@ -315,7 +473,16 @@ FIELDS: dict[str, Callable[[Profile, str], Profile]] = {
 @given(parsers.parse('у профілі "{name}" {field} "{value}"'))
 def _profile_field(world: World, name: str, field: str, value: str) -> None:
     user = world.user(name)
-    world.profiles[user] = FIELDS[field](world.profiles.get(user, Profile()), value)
+
+    async def run() -> None:
+        async with world.uow_factory() as uow:
+            current = await uow.profiles.get(user)
+            await uow.profiles.replace(
+                user, FIELDS[field](current, value), world.clock.now()
+            )
+            await uow.commit()
+
+    world.portal.call(run)
 
 
 @given(parsers.parse('у "{name}" є вакансія "{title}" з текстом "{text}"'))
