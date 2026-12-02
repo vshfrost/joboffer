@@ -1,4 +1,4 @@
-"""Кроки для features/facts_*.feature: use cases фактів і оригіналу CV + in-memory адаптери через портал.
+"""Кроки для features/facts_*.feature: use cases фактів і оригіналу CV + Postgres через портал.
 
 Значення в кроках — у лапках і можуть бути порожніми, тому кроки — регулярні вирази з іменованими
 групами; `\\n` у тексті — перенесення рядка. «Припустимо я додав …» і «Якщо я додаю …» — один і той
@@ -6,6 +6,7 @@
 лічильник на користувача; внутрішній UUID у сценаріях не фігурує.
 """
 
+import asyncio
 import functools
 import re
 from collections.abc import Callable
@@ -31,9 +32,11 @@ from application.facts.use_cases import FactUseCases
 from domain.identity.ids import UserId
 from domain.shared.errors import DomainError, InvalidValue
 from domain.shared.local_time import local_day
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.facts import InMemoryFactUnitOfWork, Store
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
+from tests.support.users import create_user
 
 scenarios(
     "features/facts_save.feature",
@@ -85,15 +88,19 @@ def action(pattern: str) -> Callable[[Step], Step]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = Store.empty()
-        self.use_cases = FactUseCases(
-            lambda: InMemoryFactUnitOfWork(self.store), clock, ids
-        )
+        self.uow_factory = uow_factory
+        self.db = db
+        self.use_cases = FactUseCases(uow_factory, clock, ids)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.saved: SavedFactsData | None = None
@@ -103,8 +110,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -157,8 +166,14 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 def numbers(text: str) -> list[int]:
@@ -218,6 +233,27 @@ def add_pack(world: World, items: str) -> None:
     world.save([FactInput(kind=kind, text=text_of(text)) for kind, text in pairs])
 
 
+@bdd_when(
+    rx(r"^я одночасно додаю (?P<batches>\d+) пачки по (?P<size>\d+) різних фактів?\w*$")
+)
+def add_concurrently(world: World, batches: str, size: str) -> None:
+    count = int(size)
+    groups = [
+        [
+            FactInput(kind="skill", text=f"Навичка {batch}-{item}")
+            for item in range(count)
+        ]
+        for batch in range(int(batches))
+    ]
+
+    async def race() -> None:
+        await asyncio.gather(
+            *(world.use_cases.save_facts(world.actor, group) for group in groups)
+        )
+
+    world.attempt(race)
+
+
 @action(r"^я (?:додаю|додав) порожню пачку$")
 def add_empty_pack(world: World) -> None:
     world.save([])
@@ -251,6 +287,11 @@ def nothing_added(world: World) -> None:
     assert world.error is None, world.error
     assert world.saved is not None
     assert world.saved.added == ()
+
+
+@bdd_then("отримую без помилки")
+def no_error(world: World) -> None:
+    assert world.error is None, world.error
 
 
 @bdd_then("нічого не пропущено")

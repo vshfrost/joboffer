@@ -1,7 +1,6 @@
 """Кроки для features/scenarios.feature: `get_scenario` через реальні use cases вакансій і аналізу.
 
-Вакансії, аналіз і відповіді на прогалини — справжні `JobUseCases` і `AnalysisUseCases` з in-memory
-адаптерами; промпти — справжній каталог `prompts/` під `ScenarioPrompts` (хвіст «наступний крок»).
+Вакансії, аналіз і відповіді на прогалини — справжні `JobUseCases` і `AnalysisUseCases` на Postgres; промпти — справжній каталог `prompts/` під `ScenarioPrompts` (хвіст «наступний крок»).
 Каталог читається один раз при імпорті модуля: у тестах файлову систему вже заборонено.
 """
 
@@ -28,12 +27,11 @@ from application.scenarios.prompts import ScenarioPrompts
 from application.scenarios.use_cases import ScenarioUseCases
 from domain.identity.ids import UserId
 from domain.shared.errors import DomainError, InvalidValue
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.prompts.catalog import FilePrompts
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
 from tests.support.clock import FakeClock
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
+from tests.support.users import create_user
 
 scenarios("features/scenarios.feature")
 
@@ -50,24 +48,18 @@ def rx(pattern: str) -> Any:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        jobs_store = Store.empty()
-        facts_store = FactStore.empty()
-        profiles: dict[Any, Any] = {}
-        inputs_changed: dict[Any, Any] = {}
-        self.jobs = JobUseCases(lambda: InMemoryJobUnitOfWork(jobs_store), clock, ids)
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                jobs_store, facts_store, profiles, inputs_changed
-            ),
-            clock,
-            ids,
-            PROMPTS,
-        )
+        self.uow_factory = uow_factory
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, PROMPTS)
         self.scenarios = ScenarioUseCases(self.jobs, self.analysis, PROMPTS)
         self.actors: dict[str, Actor] = {}
         self.current = ""
@@ -77,8 +69,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -119,8 +113,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 @bdd_given(rx(r'^я — користувач "(?P<name>[^"]*)"$'))
