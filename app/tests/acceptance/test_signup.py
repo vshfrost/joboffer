@@ -1,5 +1,6 @@
-"""Кроки для features/signup.feature: use cases реєстрації + in-memory адаптери через портал."""
+"""Кроки для features/signup.feature: use cases реєстрації + Postgres через портал."""
 
+import asyncio
 import hashlib
 import re
 from collections.abc import Awaitable, Callable
@@ -23,23 +24,23 @@ from application.mail.outgoing import OutgoingMailServices, OutgoingMailUseCases
 from domain.identity.altcha import AltchaPolicy
 from domain.identity.email import Email
 from domain.identity.errors import CodeIncorrect, TooManyAttempts
-from domain.identity.ids import SessionId, UserId
+from domain.identity.ids import UserId
 from domain.identity.password import PasswordHash
-from domain.identity.session import Session, SessionPolicy
+from domain.identity.session import SessionPolicy
 from domain.identity.signup import SignupMode
 from domain.identity.user import DisplayName, User
 from domain.mail.outgoing import MailUnavailable, OutgoingMail
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.altcha import (
     TEST_KEY,
     CountingAltchaRandom,
-    InMemoryAltchaUnitOfWork,
     solve_challenge,
 )
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.identity import FakePasswordHasher
 from tests.support.ids import SequentialIds
-from tests.support.invites import InMemoryInviteUnitOfWork
 from tests.support.outgoing import (
     BODY,
     EXISTS_BODY,
@@ -48,15 +49,11 @@ from tests.support.outgoing import (
     FakeAudit,
     FakeSender,
     FakeTemplates,
-    InMemorySendUnitOfWork,
-    SendStore,
 )
-from tests.support.sessions import InMemoryAuthUnitOfWork, SequentialTokens
+from tests.support.sessions import SequentialTokens
 from tests.support.signup import (
     FakeLegalDocuments,
-    InMemorySignupUnitOfWork,
     SequentialCodes,
-    SignupStores,
 )
 
 scenarios("features/signup.feature")
@@ -80,24 +77,23 @@ class World:
         clock: FakeClock,
         ids: SequentialIds,
         settings: Settings,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal, self.clock, self.ids, self.settings = portal, clock, ids, settings
-        self.stores = SignupStores()
-        self.sessions: dict[SessionId, Session] = {}
-        self.used_altchas: dict[str, datetime] = {}
-        self.send_store = SendStore()
+        self.uow_factory, self.db = uow_factory, db
         self.sender = FakeSender()
         self.legal = FakeLegalDocuments()
         self.hasher = FakePasswordHasher()
         self.tokens = SequentialTokens()
         self.altcha = AltchaUseCases(
-            lambda: InMemoryAltchaUnitOfWork(self.used_altchas),
+            uow_factory,
             clock,
             CountingAltchaRandom(),
             AltchaPolicy(key=TEST_KEY, max_number=200),
         )
         self.mail = OutgoingMailUseCases(
-            lambda: InMemorySendUnitOfWork(self.send_store),
+            uow_factory,
             clock,
             OutgoingMailServices(
                 sender=self.sender,
@@ -106,9 +102,9 @@ class World:
                 daily_limit=50,
             ),
         )
-        identity = IdentityUseCases(self._auth_uow, clock, ids, self.hasher)
+        identity = IdentityUseCases(uow_factory, clock, ids, self.hasher)
         self.session_uc = SessionUseCases(
-            self._auth_uow,
+            uow_factory,
             identity,
             SessionServices(clock=clock, ids=ids, tokens=self.tokens, policy=POLICY),
         )
@@ -119,16 +115,12 @@ class World:
         self.last_altcha = ""
         self.issued: SessionIssued | None = None
         self.errors: list[DomainError] = []
-
-    def _auth_uow(self) -> InMemoryAuthUnitOfWork:
-        return InMemoryAuthUnitOfWork(
-            self.stores.users, self.sessions, self.stores.failures
-        )
+        self.verified = 0
 
     @property
     def invites(self) -> SignupInviteUseCases:
         return SignupInviteUseCases(
-            lambda: InMemoryInviteUnitOfWork(self.stores.invites, self.stores.failures),
+            self.uow_factory,
             self.clock,
             self.ids,
             self.tokens,
@@ -138,7 +130,7 @@ class World:
     @property
     def signup(self) -> SignupUseCases:
         return SignupUseCases(
-            lambda: InMemorySignupUnitOfWork(self.stores),
+            self.uow_factory,
             SignupServices(
                 clock=self.clock,
                 ids=self.ids,
@@ -209,9 +201,11 @@ class World:
         return self.code_of(mails[0])
 
     def user(self, email: str) -> User | None:
-        return next(
-            (u for u in self.stores.users.values() if u.email.value == email), None
-        )
+        async def find() -> User | None:
+            async with self.uow_factory() as uow:
+                return await uow.users.find_by_email(Email(email))
+
+        return self.portal.call(find)
 
 
 @pytest.fixture
@@ -221,9 +215,14 @@ def settings() -> Settings:
 
 @pytest.fixture
 def world(
-    portal: BlockingPortal, clock: FakeClock, ids: SequentialIds, settings: Settings
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    settings: Settings,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
 ) -> World:
-    return World(portal, clock, ids, settings)
+    return World(portal, clock, ids, settings, uow_factory, db)
 
 
 @given("реєстрація працює за запрошенням")
@@ -243,6 +242,7 @@ def valid_invite(world: World) -> None:
 
 
 @given(parsers.parse('у системі вже є користувач "{email}"'))
+@when(parsers.parse('у системі тим часом зʼявляється користувач "{email}"'))
 def existing_user(world: World, email: str) -> None:
     user = User.register(
         id=UserId(world.ids.new()),
@@ -251,7 +251,13 @@ def existing_user(world: World, email: str) -> None:
         password_hash=PasswordHash("fake$0001$existing"),
         now=world.clock.now(),
     )
-    world.stores.users[user.id] = user
+
+    async def add() -> None:
+        async with world.uow_factory() as uow:
+            await uow.users.add(user)
+            await uow.commit()
+
+    world.portal.call(add)
 
 
 @given("пошта недоступна")
@@ -262,7 +268,13 @@ def mail_down(world: World) -> None:
 
 @given("добовий ліміт листів вичерпано")
 def mail_quota_used(world: World) -> None:
-    world.send_store.moments[:] = [world.clock.now()] * 50
+    async def record() -> None:
+        async with world.uow_factory() as uow:
+            for _ in range(50):
+                await uow.mail_sends.record(world.clock.now())
+            await uow.commit()
+
+    world.portal.call(record)
 
 
 @when(parsers.parse('я реєструюсь як "{email}" з паролем "{password}"'))
@@ -353,6 +365,30 @@ def verify_unknown(world: World, code: str) -> None:
     world.verify(UNKNOWN_ID, code)
 
 
+@when("обидва запити на реєстрацію підтверджують одночасно")
+def verify_both_at_once(world: World) -> None:
+    first, second = world.accepted[-2:]
+    codes = {mail.to: world.code_of(mail) for mail in world.code_mails()}
+
+    async def race() -> list[object]:
+        return list(
+            await asyncio.gather(
+                *(
+                    world.signup.verify(VerifySignup(signup_id=signup_id, code=code))
+                    for signup_id, code in (
+                        (first.signup_id, codes["first@example.com"]),
+                        (second.signup_id, codes["second@example.com"]),
+                    )
+                ),
+                return_exceptions=True,
+            )
+        )
+
+    results = world.portal.call(race)
+    world.errors.extend(item for item in results if isinstance(item, DomainError))
+    world.verified = sum(not isinstance(item, BaseException) for item in results)
+
+
 @when("я прошу надіслати код ще раз")
 def resend(world: World) -> None:
     signup_id = world.accepted[-1].signup_id
@@ -436,16 +472,17 @@ def no_user(world: World, email: str) -> None:
 
 @then("у сховищі запитів лише хеш пароля й digest коду")
 def only_hashes(world: World) -> None:
-    assert len(world.stores.requests) == 1
-    request = next(iter(world.stores.requests.values()))
+    (row,) = world.db.rows("SELECT id, code_digest, password_hash FROM signup_requests")
+    request_id, code_digest, password_hash = row
     code = world.last_code()
-    expected = hashlib.sha256(f"{request.id.value}{code}".encode()).hexdigest()
-    assert str(request.id.value) == world.accepted[-1].signup_id
-    assert request.code_digest == expected
-    assert request.password_hash.value != PASSWORD
-    assert PASSWORD not in request.password_hash.value
-    assert code not in repr(request)
-    assert PASSWORD not in repr(request)
+    expected = hashlib.sha256(f"{request_id}{code}".encode()).hexdigest()
+    assert str(request_id) == world.accepted[-1].signup_id
+    assert code_digest == expected
+    assert password_hash != PASSWORD
+    assert PASSWORD not in password_hash
+    (everything,) = world.db.rows("SELECT signup_requests::text FROM signup_requests")
+    assert code not in everything[0]
+    assert PASSWORD not in everything[0]
 
 
 @then(parsers.parse('я отримую сесію користувача "{email}"'))
@@ -454,7 +491,8 @@ def got_session(world: World, email: str) -> None:
     assert world.issued.user.email == email
     user = world.user(email)
     assert user is not None
-    assert [session.user_id for session in world.sessions.values()] == [user.id]
+    stored = world.db.rows("SELECT user_id FROM sessions")
+    assert stored == [(user.id.value,)]
 
 
 @then(
@@ -487,27 +525,38 @@ def display_name(world: World, email: str, name: str) -> None:
 
 @then("запрошення погашене")
 def invite_redeemed(world: World) -> None:
-    assert [i.used_at is not None for i in world.stores.invites.values()] == [True]
+    assert world.db.rows("SELECT used_at IS NOT NULL FROM signup_invites") == [(True,)]
 
 
 @then("запрошення ціле")
 def invite_intact(world: World) -> None:
-    assert [i.used_at is None for i in world.stores.invites.values()] == [True]
+    assert world.db.rows("SELECT used_at IS NULL FROM signup_invites") == [(True,)]
+
+
+@then(parsers.parse("користувачем стає лише один із двох, підтверджених одночасно"))
+def one_user_of_two(world: World) -> None:
+    assert world.verified == 1
+    assert world.db.count("users") == 1
+
+
+@then("сесій у сховищі немає")
+def no_sessions(world: World) -> None:
+    assert world.db.count("sessions") == 0
 
 
 @then("у сховищі нема запитів на реєстрацію")
 def no_requests(world: World) -> None:
-    assert world.stores.requests == {}
+    assert world.db.count("signup_requests") == 0
 
 
 @then(parsers.re(r"у сховищі (?P<count>\d+) запит\w* на реєстрацію"))
 def requests_count(world: World, count: str) -> None:
-    assert len(world.stores.requests) == int(count)
+    assert world.db.count("signup_requests") == int(count)
 
 
 @then("розв'язок ALTCHA не використано")
 def altcha_untouched(world: World) -> None:
-    assert world.used_altchas == {}
+    assert world.db.count("altcha_solutions") == 0
 
 
 @then("жодної помилки")
@@ -560,7 +609,7 @@ def altcha_solved(world: World) -> None:
 @given("ключ підпису ALTCHA не налаштовано")
 def altcha_key_missing(world: World) -> None:
     world.altcha = AltchaUseCases(
-        lambda: InMemoryAltchaUnitOfWork(world.used_altchas),
+        world.uow_factory,
         world.clock,
         CountingAltchaRandom(),
         None,

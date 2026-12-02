@@ -24,7 +24,7 @@ from domain.identity.ids import UserId
 from domain.jobs.search import JobSearch
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.system import RandomIds
-from tests.integration.test_jobs_repository import (
+from tests.integration.jobs_support import (
     ALICE,
     BOB,
     NOW,

@@ -1,6 +1,6 @@
-"""Кроки для features/google_login.feature: use cases сесій + in-memory адаптери через портал."""
+"""Кроки для features/google_login.feature: use cases сесій + Postgres через портал."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from anyio.from_thread import BlockingPortal
@@ -10,27 +10,18 @@ from application.contracts.identity import CreateUser, GoogleClaims
 from application.contracts.sessions import SessionIssued
 from application.identity.sessions import SessionServices, SessionUseCases
 from application.identity.use_cases import IdentityUseCases
-from domain.identity.external_identity import ExternalIdentity
-from domain.identity.ids import SessionId, UserId
-from domain.identity.session import Session, SessionPolicy
-from domain.identity.user import User
+from domain.identity.session import SessionPolicy
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.identity import FakePasswordHasher
 from tests.support.ids import SequentialIds
-from tests.support.sessions import InMemoryAuthUnitOfWork, SequentialTokens
+from tests.support.sessions import SequentialTokens
 
 scenarios("features/google_login.feature")
 
 POLICY = SessionPolicy(idle=timedelta(hours=12), absolute=timedelta(hours=48))
-
-
-class Stores:
-    def __init__(self) -> None:
-        self.users: dict[UserId, User] = {}
-        self.sessions: dict[SessionId, Session] = {}
-        self.failures: list[tuple[str, datetime]] = []
-        self.identities: dict[tuple[str, str], ExternalIdentity] = {}
 
 
 class Outcome:
@@ -40,32 +31,26 @@ class Outcome:
 
 
 @pytest.fixture
-def stores() -> Stores:
-    return Stores()
-
-
-@pytest.fixture
 def outcome() -> Outcome:
     return Outcome()
 
 
-def _uow(stores: Stores) -> InMemoryAuthUnitOfWork:
-    return InMemoryAuthUnitOfWork(
-        stores.users, stores.sessions, stores.failures, stores.identities
-    )
-
-
 @pytest.fixture
-def identity(stores: Stores, clock: FakeClock, ids: SequentialIds) -> IdentityUseCases:
-    return IdentityUseCases(lambda: _uow(stores), clock, ids, FakePasswordHasher())
+def identity(
+    uow_factory: UnitOfWorkFactory, clock: FakeClock, ids: SequentialIds
+) -> IdentityUseCases:
+    return IdentityUseCases(uow_factory, clock, ids, FakePasswordHasher())
 
 
 @pytest.fixture
 def sessions(
-    stores: Stores, identity: IdentityUseCases, clock: FakeClock, ids: SequentialIds
+    uow_factory: UnitOfWorkFactory,
+    identity: IdentityUseCases,
+    clock: FakeClock,
+    ids: SequentialIds,
 ) -> SessionUseCases:
     return SessionUseCases(
-        lambda: _uow(stores),
+        uow_factory,
         identity,
         SessionServices(clock=clock, ids=ids, tokens=SequentialTokens(), policy=POLICY),
     )
@@ -154,10 +139,10 @@ def error_with_code(outcome: Outcome, code: str) -> None:
 
 
 @then(parsers.parse("кількість сесій у сховищі — {count:d}"))
-def session_count(stores: Stores, count: int) -> None:
-    assert len(stores.sessions) == count
+def session_count(db: Database, count: int) -> None:
+    assert db.count("sessions") == count
 
 
 @then(parsers.parse("кількість користувачів у сховищі — {count:d}"))
-def user_count(stores: Stores, count: int) -> None:
-    assert len(stores.users) == count
+def user_count(db: Database, count: int) -> None:
+    assert db.count("users") == count

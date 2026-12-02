@@ -1,4 +1,4 @@
-"""Спільні fixtures для core-наборів (unit, acceptance). Лише stdlib + pytest + hypothesis + anyio."""
+"""Спільні fixtures для core-наборів (unit, acceptance): заборона IO, годинник, ID, портал."""
 
 from collections.abc import Iterator
 

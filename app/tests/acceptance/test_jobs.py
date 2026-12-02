@@ -1,4 +1,4 @@
-"""Кроки для features/jobs_*.feature: use cases вакансій + in-memory адаптери через портал.
+"""Кроки для features/jobs_*.feature: use cases вакансій + Postgres через портал.
 
 Усі значення в кроках — у лапках і можуть бути порожніми, тому кроки — регулярні вирази з
 іменованими групами. «Припустимо я додав …» і «Якщо я додаю …» — один і той самий крок; у
@@ -6,6 +6,7 @@
 на користувача; внутрішній UUID у сценаріях не фігурує.
 """
 
+import asyncio
 import functools
 from collections.abc import Callable
 from datetime import timedelta
@@ -34,9 +35,11 @@ from domain.jobs.job import NewJob
 from domain.jobs.linkedin import linkedin_job_url
 from domain.shared.errors import DomainError, InvalidFields, InvalidValue
 from domain.shared.local_time import local_day
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
+from tests.support.users import create_user
 
 scenarios(
     "features/jobs_add.feature",
@@ -79,25 +82,32 @@ def action(pattern: str) -> Callable[[Step], Step]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = Store.empty()
-        self.use_cases = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.store), clock, ids
-        )
+        self.uow_factory = uow_factory
+        self.db = db
+        self.use_cases = JobUseCases(uow_factory, clock, ids)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.added: AddedJob | None = None
         self.error: DomainError | None = None
         self.last_list: list[JobSummaryData] | None = None
+        self.race: list[object] = []
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -154,7 +164,7 @@ class World:
         """Вакансія з листа-алерту LinkedIn без тексту: її створить B10, тут — передумова."""
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.store) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     self.actor.user_id,
                     JobId(self.ids.new()),
@@ -178,8 +188,14 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 def numbers(text: str) -> list[int]:
@@ -264,6 +280,39 @@ def add_long(world: World, length: str) -> None:
 @action(r"^я (?:додаю|додав) вакансію з текстом із (?P<length>\d+) пробілів$")
 def add_blank(world: World, length: str) -> None:
     world.add(text=" " * int(length))
+
+
+@bdd_when(
+    rx(
+        r'^я одночасно (?P<count>\d+) (?:рази|разів) додаю вакансію з текстом "(?P<text>[^"]*)"$'
+    )
+)
+def add_concurrently(world: World, count: str, text: str) -> None:
+    data = JobInput(text=text)
+
+    async def race() -> list[object]:
+        return list(
+            await asyncio.gather(
+                *(
+                    world.use_cases.add_job(world.actor, data)
+                    for _ in range(int(count))
+                ),
+                return_exceptions=True,
+            )
+        )
+
+    world.reset_outcome()
+    world.race = world.portal.call(race)
+
+
+@bdd_then(rx(r"^усі спроби вдалися, а створено лише одну вакансію з номером 1$"))
+def one_job_created(world: World) -> None:
+    outcomes = [item for item in world.race if isinstance(item, AddedJob)]
+    assert len(outcomes) == len(world.race), world.race
+    created = [item for item in outcomes if item.outcome is AddOutcome.CREATED]
+    assert [item.job_number for item in created] == [1]
+    assert {item.job_number for item in outcomes} == {1}
+    assert world.db.count("jobs") == 1
 
 
 @bdd_then(rx(r"^вакансія додана з номером (?P<number>\d+)$"))

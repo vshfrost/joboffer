@@ -21,7 +21,7 @@ from domain.profile.modes import Seniority, WorkMode
 from domain.triage.ids import TriageId
 from domain.triage.triage import TriageEntry, TriageVerdict
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, posting, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, posting, uow
 
 __all__ = ["uow"]
 

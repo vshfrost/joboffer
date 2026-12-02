@@ -24,7 +24,7 @@ from domain.triage.triage import TriageEntry, TriageVerdict
 from infrastructure.db.engine import create_engine
 from infrastructure.db.migrate import upgrade
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, uow
 from tests.integration.test_triage_repository import _add, _apply, _id, _save
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds

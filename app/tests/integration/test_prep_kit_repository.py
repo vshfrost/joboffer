@@ -22,7 +22,7 @@ from domain.prep.kit import (
     StarStory,
 )
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW
+from tests.integration.jobs_support import ALICE, BOB, NOW
 from tests.integration.test_prep_repository import _id, _job, _run, uow
 
 __all__ = ["uow"]

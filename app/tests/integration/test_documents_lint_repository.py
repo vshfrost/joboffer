@@ -10,6 +10,7 @@ from domain.documents.lint import KeywordCoverage, LintCode, LintIssue, LintRepo
 from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
+from tests.integration.jobs_support import ALICE, BOB, NOW
 from tests.integration.test_documents_repository import (
     CV,
     LETTER,
@@ -20,7 +21,6 @@ from tests.integration.test_documents_repository import (
     _scalar,
     uow,
 )
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW
 
 __all__ = ["uow"]
 

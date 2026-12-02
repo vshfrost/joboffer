@@ -1,5 +1,6 @@
-"""Кроки для features/signup_invites.feature: use cases запрошень + in-memory адаптери через портал."""
+"""Кроки для features/signup_invites.feature: use cases запрошень + Postgres через портал."""
 
+import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
@@ -11,22 +12,15 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from application.contracts.invites import CheckInvite, InviteIssued, InviteStatus
 from application.identity.invites import SignupInviteUseCases
 from domain.identity.errors import TooManyAttempts
-from domain.identity.ids import SignupInviteId
-from domain.identity.invite import SignupInvite
 from domain.identity.signup import SignupMode
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.invites import InMemoryInviteUnitOfWork
 from tests.support.sessions import SequentialTokens
 
 scenarios("features/signup_invites.feature")
-
-
-class Stores:
-    def __init__(self) -> None:
-        self.invites: dict[SignupInviteId, SignupInvite] = {}
-        self.failures: list[tuple[str, datetime]] = []
 
 
 class Outcome:
@@ -34,6 +28,7 @@ class Outcome:
         self.issued: InviteIssued | None = None
         self.created_at: datetime | None = None
         self.status: InviteStatus | None = None
+        self.redeemed = 0
         self.errors: list[DomainError] = []
 
     def run[T](
@@ -51,11 +46,6 @@ class Settings:
 
 
 @pytest.fixture
-def stores() -> Stores:
-    return Stores()
-
-
-@pytest.fixture
 def outcome() -> Outcome:
     return Outcome()
 
@@ -67,14 +57,13 @@ def settings() -> Settings:
 
 @pytest.fixture
 def invites(
-    stores: Stores, clock: FakeClock, ids: SequentialIds, settings: Settings
+    uow_factory: UnitOfWorkFactory,
+    clock: FakeClock,
+    ids: SequentialIds,
+    settings: Settings,
 ) -> SignupInviteUseCases:
     return SignupInviteUseCases(
-        lambda: InMemoryInviteUnitOfWork(stores.invites, stores.failures),
-        clock,
-        ids,
-        SequentialTokens(),
-        settings.mode,
+        uow_factory, clock, ids, SequentialTokens(), settings.mode
     )
 
 
@@ -177,6 +166,25 @@ def redeem(
     outcome.run(portal, lambda: invites.redeem(token))
 
 
+@when("запрошення погашають двоє одночасно")
+def redeem_simultaneously(
+    portal: BlockingPortal, invites: SignupInviteUseCases, outcome: Outcome
+) -> None:
+    assert outcome.issued is not None
+    token = outcome.issued.token
+
+    async def race() -> list[object]:
+        return list(
+            await asyncio.gather(
+                invites.redeem(token), invites.redeem(token), return_exceptions=True
+            )
+        )
+
+    results = portal.call(race)
+    outcome.errors.extend(item for item in results if isinstance(item, DomainError))
+    outcome.redeemed = sum(item is None for item in results)
+
+
 @when(parsers.parse("минає {days:d} днів і {minutes:d} хвилина"))
 def pass_days_and_minute(clock: FakeClock, days: int, minutes: int) -> None:
     clock.advance(timedelta(days=days, minutes=minutes))
@@ -202,13 +210,13 @@ def valid_for_seven_days(outcome: Outcome) -> None:
 
 
 @then("у сховищі запрошень лише sha256 токена")
-def only_digest_stored(outcome: Outcome, stores: Stores) -> None:
+def only_digest_stored(outcome: Outcome, db: Database) -> None:
     assert outcome.issued is not None
     token = outcome.issued.token
     assert token
-    (stored,) = stores.invites.values()
-    assert stored.token_digest.value == hashlib.sha256(token.encode()).hexdigest()
-    assert token not in repr(stored)
+    (row,) = db.rows("SELECT * FROM signup_invites")
+    assert hashlib.sha256(token.encode()).hexdigest() in row
+    assert token not in [str(value) for value in row]
 
 
 @then(parsers.parse('отримую помилку "{code}"'))
@@ -222,6 +230,11 @@ def got_throttled(outcome: Outcome, code: str, seconds: int) -> None:
     error = outcome.errors[0]
     assert isinstance(error, TooManyAttempts)
     assert error.retry_after == seconds
+
+
+@then("запрошення погашене рівно один раз")
+def redeemed_once(outcome: Outcome) -> None:
+    assert outcome.redeemed == 1
 
 
 @then("жодної помилки")

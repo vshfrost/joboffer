@@ -16,8 +16,8 @@ from domain.jobs.ids import JobId
 from domain.photos.ids import PhotoId
 from domain.photos.photo import NewPhoto
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
+from tests.integration.jobs_support import ALICE, NOW
 from tests.integration.test_documents_repository import CV, LETTER, _job, uow
-from tests.integration.test_jobs_repository import ALICE, NOW
 
 __all__ = ["uow"]
 

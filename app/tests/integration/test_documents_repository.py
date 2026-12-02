@@ -26,7 +26,7 @@ from domain.documents.ids import DocumentId
 from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, posting, uow
+from tests.integration.jobs_support import ALICE, BOB, NOW, posting, uow
 
 __all__ = ["uow"]
 

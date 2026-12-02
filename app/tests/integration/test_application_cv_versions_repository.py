@@ -21,9 +21,9 @@ from domain.documents.ids import DocumentId
 from domain.documents.lint import KeywordCoverage, LintReport
 from domain.identity.ids import UserId
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
+from tests.integration.jobs_support import ALICE, BOB, NOW, _add, posting, uow
 from tests.integration.test_applications_repository import details
 from tests.integration.test_documents_repository import CV
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, _add, posting, uow
 from tests.support.clock import FakeClock
 
 __all__ = ["uow"]
