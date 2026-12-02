@@ -1,5 +1,5 @@
 """Кроки для features/triage_*.feature і features/analysis_*.feature: use cases тріажу, аналізу,
-вакансій і профілю + in-memory адаптери через портал.
+вакансій і профілю + Postgres через портал.
 
 Усі значення в кроках — у лапках і можуть бути порожніми, тому кроки — регулярні вирази з
 іменованими групами. «Припустимо я проаналізував …» і «Якщо я аналізую …» — один і той самий
@@ -11,7 +11,7 @@
 import functools
 import re
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -50,9 +50,9 @@ from application.ports.prompts import PromptKey
 from application.profile.use_cases import ProfileUseCases
 from application.triage.use_cases import TriageUseCases
 from domain.applications.application import (
-    Application,
     ApplicationChannel,
     ApplicationStatus,
+    NewApplication,
 )
 from domain.facts.fact import NewFact
 from domain.facts.ids import FactId
@@ -60,17 +60,13 @@ from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from domain.jobs.job import NewJob
 from domain.jobs.linkedin import linkedin_job_url
-from domain.profile.profile import Profile
 from domain.shared.errors import DomainError, InvalidFields, InvalidValue
-from domain.triage.triage import Triage, TriageSource, TriageVerdict
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
+from domain.triage.ids import TriageId
+from domain.triage.triage import TriageEntry, TriageVerdict
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.facts import InMemoryFactUnitOfWork
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
-from tests.support.profile import InMemoryProfileUnitOfWork
-from tests.support.triage import InMemoryTriageUnitOfWork
+from tests.support.users import create_user
 
 scenarios(
     "features/triage_brief.feature",
@@ -155,42 +151,21 @@ def raw_items(text: str) -> list[str]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.facts_store = FactStore.empty()
-        self.profiles: dict[UserId, Profile] = {}
-        self.saved_at: dict[UserId, datetime] = {}
-        self.inputs_changed: dict[UserId, datetime] = {}
+        self.uow_factory = uow_factory
         prompts = FakePrompts()
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.triage = TriageUseCases(
-            lambda: InMemoryTriageUnitOfWork(
-                self.jobs_store, self.profiles, self.inputs_changed, self.facts_store
-            ),
-            clock,
-            ids,
-            prompts,
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store, self.facts_store, self.profiles, self.inputs_changed
-            ),
-            clock,
-            ids,
-            prompts,
-        )
-        self.profile = ProfileUseCases(
-            lambda: InMemoryProfileUnitOfWork(
-                self.profiles, self.saved_at, self.inputs_changed
-            ),
-            clock,
-        )
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.triage = TriageUseCases(uow_factory, clock, ids, prompts)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, prompts)
+        self.profile = ProfileUseCases(uow_factory, clock)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.sections: dict[str, dict[str, dict[str, Any]]] = {}
@@ -209,8 +184,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -253,7 +230,7 @@ class World:
         linkedin_id = str(4_012_345_000 + number)
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.jobs_store) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     self.actor.user_id,
                     JobId(self.ids.new()),
@@ -304,7 +281,7 @@ class World:
 
     def add_fact(self, kind: str, text: str, confirmed: bool) -> None:
         async def add() -> None:
-            async with InMemoryFactUnitOfWork(self.facts_store) as uow:
+            async with self.uow_factory() as uow:
                 added = await uow.facts.add(
                     self.actor.user_id,
                     FactId(self.ids.new()),
@@ -379,6 +356,7 @@ class World:
             salary_max_eur=number_or_none("salary_max_eur"),
             relocation=relocation,
             reasons=raw_items(draft.get("reasons", "")),
+            candidate_asks=raw_items(draft.get("candidate_asks", "")),
             gaps=[*raw_items(draft.get("gaps", "")), *draft_gaps],
             keyword_facts=keyword_facts or None,
             gap_analogues=analogues or None,
@@ -404,8 +382,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, час, передумови ------------------------------------------------------------------
@@ -449,16 +432,20 @@ def job_with_text(world: World, title: str, text: str) -> None:
 
 @setup(rx(r'^крон оцінив вакансію (?P<number>\d+) як "(?P<verdict>[a-z]+)"$'))
 def rated_by_rules(world: World, number: str, verdict: str) -> None:
-    key = (world.actor.user_id, int(number))
-    world.jobs_store.triage[key] = Triage(
-        int(number),
-        50,
-        TriageVerdict(verdict),
-        "Rules",
-        world.clock.now(),
-        TriageSource.RULES,
-    )
-    world.jobs_store.rules_hashes[key] = "hash"
+    entry = TriageEntry(int(number), 50, TriageVerdict(verdict), "Rules")
+
+    async def seed() -> None:
+        async with world.uow_factory() as uow:
+            job = await uow.jobs.get(world.actor.user_id, int(number))
+            assert job is not None
+            await uow.triage.save_auto(
+                world.actor.user_id,
+                [(TriageId(world.ids.new()), job.id, entry, "hash")],
+                world.clock.now(),
+            )
+            await uow.commit()
+
+    world.portal.call(seed)
 
 
 @setup(r'^є вакансія "(?P<title>[^"]*)" з текстом із (?P<length>\d+) символів$')
@@ -742,6 +729,14 @@ def triage_verdict_ids(world: World, verdict: str, numbers: str) -> None:
     assert world.saved_triage is not None
     found = world.saved_triage.with_verdict(TriageVerdict(verdict))
     assert found == [int(part) for part in words(numbers.replace(";", "; "))]
+
+
+@bdd_given(rx(r'^вакансію (?P<number>\d+) оцінив "(?P<source>agent|rules)"$'))
+@bdd_then(rx(r'^вакансію (?P<number>\d+) оцінив "(?P<source>agent|rules)"$'))
+def job_triage_source(world: World, number: str, source: str) -> None:
+    triage = world.triage_of(int(number))
+    assert triage is not None, "тріажу нема"
+    assert getattr(triage.source, "value", triage.source) == source
 
 
 @bdd_then(
@@ -1109,16 +1104,20 @@ def error_field_message(world: World, code: str, field: str, message: str) -> No
     rx(r'^вакансію (?P<number>\d+) закрито подачею у статусі "(?P<status>[^"]*)"$')
 )
 def closed_application(world: World, number: str, status: str) -> None:
-    world.jobs_store.applications[(world.actor.user_id, int(number))] = Application(
-        job_number=int(number),
-        status=ApplicationStatus(status),
-        applied_on=date(2026, 1, 1),
-        channel=ApplicationChannel.EMAIL,
-        ats=None,
-        company_domains=(),
-        company_emails=(),
-        status_changed_at=world.clock.now(),
+    details = NewApplication(
+        applied_on=date(2026, 1, 1), channel=ApplicationChannel.EMAIL
     )
+
+    async def seed() -> None:
+        async with world.uow_factory() as uow:
+            user_id, now = world.actor.user_id, world.clock.now()
+            await uow.applications.save(user_id, int(number), details, now)
+            await uow.applications.set_status(
+                user_id, int(number), ApplicationStatus(status), now
+            )
+            await uow.commit()
+
+    world.portal.call(seed)
 
 
 @setup(

@@ -1,4 +1,4 @@
-"""Кроки для features/documents_*.feature: use cases документів, вакансій, фактів, профілю й аналізу + in-memory адаптери
+"""Кроки для features/documents_*.feature: use cases документів, вакансій, фактів, профілю й аналізу + Postgres
 і фейки виходу (рендер, перевірка PDF, файли) через портал.
 
 Усі значення в кроках — у лапках, тож кроки — регулярні вирази з іменованими групами. «Припустимо я зберіг …» і
@@ -7,6 +7,7 @@
 внутрішні UUID у сценаріях не фігурують. Документи пишуться «на фактах "1; 2"» — усі рядки CV цитують ці факти.
 """
 
+import asyncio
 import functools
 from collections.abc import Callable
 from datetime import timedelta
@@ -51,17 +52,13 @@ from domain.facts.ids import FactId
 from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from domain.jobs.job import NewJob
-from domain.profile.profile import Profile
 from domain.shared.errors import DomainError
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.documents import DocumentStore, InMemoryDocumentUnitOfWork
-from tests.support.facts import InMemoryFactUnitOfWork
-from tests.support.facts import Store as FactStore
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
 from tests.support.pdf import Shop, with_hidden_text, with_pages
-from tests.support.profile import InMemoryProfileUnitOfWork
+from tests.support.users import create_user
 
 scenarios(
     "features/documents_brief.feature",
@@ -141,40 +138,26 @@ def numbers(text: str) -> tuple[int, ...]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.facts_store = FactStore.empty()
-        self.docs_store = DocumentStore.empty()
-        self.profiles: dict[UserId, Profile] = {}
+        self.uow_factory = uow_factory
+        self.db = db
         self.pdf = Shop()
         prompts = FakePrompts()
         self.documents = DocumentUseCases(
-            lambda: InMemoryDocumentUnitOfWork(
-                self.jobs_store, self.docs_store, self.facts_store, self.profiles
-            ),
-            clock,
-            ids,
-            prompts,
-            self.pdf.output(),
+            uow_factory, clock, ids, prompts, self.pdf.output()
         )
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store, self.facts_store, self.profiles, {}
-            ),
-            clock,
-            ids,
-            prompts,
-        )
-        self.profile = ProfileUseCases(
-            lambda: InMemoryProfileUnitOfWork(self.profiles, {}, {}), clock
-        )
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, prompts)
+        self.profile = ProfileUseCases(uow_factory, clock)
         self.actors: dict[str, Actor] = {}
         self.contacts: dict[str, dict[str, str]] = {}
         self.current = ""
@@ -189,13 +172,16 @@ class World:
         self.pdf_file: PdfFileData | None = None
         self.checked: CheckData | None = None
         self.pruned: PruneData | None = None
+        self.race: list[Any] = []
 
     # --- користувачі й результат останньої дії ---------------------------------------------
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -248,7 +234,7 @@ class World:
         """Вакансія з листа-алерту без тексту: її створить B10, тут — передумова."""
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.jobs_store) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     self.actor.user_id,
                     JobId(self.ids.new()),
@@ -261,7 +247,7 @@ class World:
 
     def add_fact(self, kind: str, text: str, confirmed: bool) -> None:
         async def add() -> None:
-            async with InMemoryFactUnitOfWork(self.facts_store) as uow:
+            async with self.uow_factory() as uow:
                 added = await uow.facts.add(
                     self.actor.user_id,
                     FactId(self.ids.new()),
@@ -320,9 +306,7 @@ class World:
         )
 
         async def seed() -> None:
-            async with InMemoryDocumentUnitOfWork(
-                self.jobs_store, self.docs_store, self.facts_store, self.profiles
-            ) as uow:
+            async with self.uow_factory() as uow:
                 found = await uow.jobs.get(self.actor.user_id, job)
                 assert found is not None
                 for _ in range(count):
@@ -383,8 +367,14 @@ def letter_text(total: int, signoff: str = "Best regards,\nAlex") -> str:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 # --- хто я, час, передумови -----------------------------------------------------------------
@@ -470,7 +460,13 @@ def pdf_normal(world: World) -> None:
 @setup(r"^файл PDF документа (?P<number>\d+) зник$")
 def file_gone(world: World, number: str) -> None:
     """Зникає файл версії саме цього користувача."""
-    document = world.docs_store.documents[(world.actor.user_id, int(number))]
+
+    async def find() -> Any:
+        async with world.uow_factory() as uow:
+            return await uow.documents.get(world.actor.user_id, int(number))
+
+    document = world.portal.call(find)
+    assert document is not None
     world.pdf.files.pop(document.id)
 
 
@@ -490,6 +486,67 @@ def save_cv(world: World, job: str, facts: str) -> None:
 def save_cv_summary(world: World, job: str, summary: str, facts: str) -> None:
     # «\u200b» у сценарії — невидимий символ, який у .feature не напишеш видимим.
     world.save_cv(int(job), cv_data(numbers(facts), summary=unescape(summary)))
+
+
+@bdd_when(
+    rx(
+        r'^я одночасно (?P<count>\d+) рази зберігаю CV для вакансії (?P<job>\d+) на фактах "(?P<facts>[^"]*)"$'
+    )
+)
+def save_cv_concurrently(world: World, count: str, job: str, facts: str) -> None:
+    data = cv_data(numbers(facts))
+
+    async def race() -> list[Any]:
+        return list(
+            await asyncio.gather(
+                *(
+                    world.documents.save_cv(world.actor, int(job), data)
+                    for _ in range(int(count))
+                ),
+                return_exceptions=True,
+            )
+        )
+
+    world.reset_outcome()
+    world.race = world.portal.call(race)
+
+
+@bdd_then(
+    rx(
+        r'^усі збереження вдалися, версії різні: "(?P<versions>[^"]*)", номери документів різні: "(?P<numbers>[^"]*)"$'
+    )
+)
+def race_distinct(world: World, versions: str, numbers: str) -> None:
+    assert all(isinstance(item, DocumentData) for item in world.race), world.race
+    assert sorted(item.version for item in world.race) == [
+        int(n) for n in versions.split(";")
+    ]
+    assert sorted(item.document_number for item in world.race) == [
+        int(n) for n in numbers.split(";")
+    ]
+
+
+@bdd_then(
+    rx(
+        r'^звіт документа (?P<number>\d+) вакансії (?P<job>\d+) лишився: знайдено "(?P<covered>[^"]*)", не знайдено "(?P<missing>[^"]*)", (?P<percent>\d+)%$'
+    )
+)
+def stored_keywords(
+    world: World, number: str, job: str, covered: str, missing: str, percent: str
+) -> None:
+    (document,) = [
+        item
+        for item in world.documents_of(int(job))
+        if item.document_number == int(number)
+    ]
+    assert document.lint is not None
+    keywords = document.lint.keywords
+    assert keywords is not None
+    assert (list(keywords.covered), list(keywords.missing), keywords.percent) == (
+        words(covered),
+        words(missing),
+        int(percent),
+    )
 
 
 @bdd_when(

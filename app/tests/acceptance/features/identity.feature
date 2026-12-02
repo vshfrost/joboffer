@@ -1,7 +1,7 @@
 # language: uk
 Функціонал: Користувачі та вхід
-  Правила identity проходять через use cases і in-memory адаптери, без бази й мережі.
-  Справжній Argon2 і Postgres перевіряють contract- та integration-тести.
+  Правила identity проходять через use cases і справжній Postgres; мережі немає.
+  Справжній Argon2 перевіряють contract-тести.
 
   Сценарій: Новий користувач
     Якщо я створюю користувача "  Taras@Example.COM " з іменем "  Богдан " і паролем "correct horse battery"
@@ -15,6 +15,14 @@
     Припустимо є користувач "taras@example.com" з іменем "Богдан" і паролем "correct horse battery"
     Якщо я створюю користувача "TARAS@example.com" з іменем "Двійник" і паролем "another long password"
     Тоді отримую помилку "email_taken"
+
+  Сценарій: Відхилений дубль email не змінює першого користувача
+    Припустимо є користувач "taras@example.com" з іменем "Богдан" і паролем "correct horse battery"
+    Якщо я створюю користувача "taras@example.com" з іменем "Двійник" і паролем "another long password"
+    Тоді отримую помилку "email_taken"
+    Якщо я входжу з email "taras@example.com" і паролем "correct horse battery"
+    Тоді вхід успішний для "taras@example.com"
+    І вхід належить користувачу з іменем "Богдан"
 
   Сценарій: Некоректний email
     Якщо я створюю користувача "not-an-email" з іменем "Богдан" і паролем "correct horse battery"

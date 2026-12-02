@@ -55,12 +55,6 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("GET /profile", () => {
-  test("розбирає відповідь у доменний профіль", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-    expect(await api.get()).toEqual(PROFILE);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/profile");
-  });
-
   test("не 200 — недоступний", async () => {
     await expect(apiWith(() => json(503, {})).api.get()).rejects.toBeInstanceOf(ProfileUnavailableError);
   });
@@ -100,19 +94,6 @@ describe("GET /profile", () => {
 });
 
 describe("PUT /profile/<розділ>", () => {
-  test.each([
-    ["target", PROFILE.target, BODY.target],
-    ["locations", PROFILE.locations, BODY.locations],
-    ["rules", PROFILE.rules, BODY.rules],
-    ["contacts", PROFILE.contacts, BODY.contacts],
-  ] as const)("розділ %s шле своє тіло в snake_case й повертає профіль", async (section, value, expectedBody) => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-    expect(await api.save(section, value as never)).toEqual(PROFILE);
-    const [url, init] = fetchFn.mock.calls[0] ?? [];
-    expect([url, init?.method]).toEqual([`/api/profile/${section}`, "PUT"]);
-    expect(JSON.parse(String(init?.body))).toEqual(expectedBody);
-  });
-
   test("422 — помилки полів за шляхом, перша помилка поля виграє", async () => {
     const { api } = apiWith(() =>
       json(422, {

@@ -17,7 +17,7 @@ from domain.sources.importing import ImportSummary
 from domain.sources.kinds import FeedSource, Platform
 from domain.sources.run import SourceRun, Subscription
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
-from tests.integration.test_jobs_repository import ALICE, BOB, uow
+from tests.integration.jobs_support import ALICE, BOB, uow
 
 __all__ = ["uow"]
 

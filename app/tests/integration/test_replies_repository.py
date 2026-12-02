@@ -30,8 +30,8 @@ from domain.mail.replies import (
 from domain.mail.sender_auth import SenderAuth
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.system import RandomIds
-from tests.integration.test_applications_repository import _move, _save, details
-from tests.integration.test_jobs_repository import ALICE, BOB, NOW, _add, posting
+from tests.integration.applications_support import _move, _save, details
+from tests.integration.jobs_support import ALICE, BOB, NOW, _add, posting
 from tests.integration.test_mail_repository import (
     MAILBOX,
     VERIFIED,

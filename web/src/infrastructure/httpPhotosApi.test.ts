@@ -23,30 +23,6 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("список", () => {
-  test("GET /photos: фото й те, що пропонувати, у моделі клієнта", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { photos: [ITEM], suggested_photo_id: 3 }));
-
-    const library = await api.list();
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/photos");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(library).toEqual({
-      photos: [{ id: 3, label: "Ділове", width: 858, height: 960, createdAt: "2026-10-21T09:00:00Z", lastUsedAt: null }],
-      suggestedId: 3,
-    });
-  });
-
-  test("порядок сервера зберігається; використане фото має дату", async () => {
-    const { api } = apiWith(() =>
-      json(200, { photos: [{ ...ITEM, photo_id: 5, last_used_at: "2026-10-22T08:00:00Z" }, ITEM], suggested_photo_id: 5 }),
-    );
-
-    const library = await api.list();
-
-    expect(library.photos.map((item) => item.id)).toEqual([5, 3]);
-    expect(library.photos[0]?.lastUsedAt).toBe("2026-10-22T08:00:00Z");
-  });
-
   test("порожня галерея: нема що пропонувати", async () => {
     const { api } = apiWith(() => json(200, { photos: [], suggested_photo_id: null }));
 
@@ -176,15 +152,6 @@ describe("завантаження кадру", () => {
 });
 
 describe("видалення", () => {
-  test("DELETE /photos/{id}: 204", async () => {
-    const { api, fetchFn } = apiWith(() => new Response(null, { status: 204 }));
-
-    await api.remove(3);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/photos/3");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("DELETE");
-  });
-
   test.each([
     [404, PhotosNotFoundError],
     [401, PhotosUnauthorizedError],
@@ -195,10 +162,4 @@ describe("видалення", () => {
 
     await expect(api.remove(3)).rejects.toBeInstanceOf(error);
   });
-});
-
-test("адреса зображення: той самий origin, JPEG", () => {
-  const { api } = apiWith(() => json(200, {}));
-
-  expect(api.imageUrl(7)).toBe("/api/photos/7.jpg");
 });

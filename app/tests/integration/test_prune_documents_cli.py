@@ -13,13 +13,13 @@ from bootstrap.prune_documents import main
 from domain.documents.document import Document
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.pdf.files import FileDocuments
-from tests.integration.test_documents_repository import (
+from tests.integration.documents_support import (
     CV,
     LETTER,
     _job,
     _save,
 )
-from tests.integration.test_jobs_repository import ALICE, BOB, uow
+from tests.integration.jobs_support import ALICE, BOB, uow
 
 __all__ = ["uow"]
 

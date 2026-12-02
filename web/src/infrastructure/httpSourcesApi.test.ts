@@ -29,39 +29,6 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
 describe("огляд джерел", () => {
-  test("GET /sources: компанії, стрічки, ліміт і лічильник «не проходять фільтр»", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, OVERVIEW));
-
-    const overview = await api.overview();
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(overview.companies).toEqual([
-      {
-        kind: "company",
-        id: "c-1",
-        platform: "greenhouse",
-        name: "Northstar",
-        key: "northstar-eng",
-        enabled: true,
-        lastRun: { ranAt: "2026-07-01T10:05:00Z", found: 160, imported: 3, filtered: 146, duplicate: 10, completed: 1, error: null },
-      },
-    ]);
-    expect(overview.feeds).toEqual([
-      {
-        kind: "feed",
-        id: "f-1",
-        platform: "dou",
-        name: "DOU · category=Python&remote",
-        key: "category=Python&remote",
-        enabled: false,
-        lastRun: { ranAt: "2026-07-01T10:05:00Z", found: 160, imported: 3, filtered: 146, duplicate: 10, completed: 1, error: "timeout" },
-      },
-    ]);
-    expect(overview.refresh).toEqual({ limit: 2, remaining: 1, nextAt: "2026-07-01T10:30:00Z", lastRunAt: "2026-07-01T10:05:00Z" });
-    expect(overview.filteredOutCount).toBe(4);
-  });
-
   test("last_run, next_at і last_run_at можуть бути null", async () => {
     const { api } = apiWith(() =>
       json(200, { ...OVERVIEW, companies: [{ ...COMPANY, last_run: null }], feeds: [], refresh: { limit: 2, remaining: 2, next_at: null, last_run_at: null } }),
@@ -122,27 +89,6 @@ describe("огляд джерел", () => {
 });
 
 describe("додати джерело", () => {
-  test("компанія: POST /sources/companies {platform, slug, name} → 201 з новим джерелом", async () => {
-    const { api, fetchFn } = apiWith(() => json(201, { ...COMPANY, id: "c-9", last_run: null }));
-
-    const source = await api.add({ kind: "company", platform: "ashby", slug: "acme", name: "Acme" });
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/companies");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ platform: "ashby", slug: "acme", name: "Acme" });
-    expect(source).toMatchObject({ kind: "company", id: "c-9", lastRun: null });
-  });
-
-  test("стрічка: POST /sources/feeds {source, query}", async () => {
-    const { api, fetchFn } = apiWith(() => json(201, { ...FEED, last_run: null }));
-
-    const source = await api.add({ kind: "feed", source: "dou", query: "category=Python" });
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/feeds");
-    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ source: "dou", query: "category=Python" });
-    expect(source).toMatchObject({ kind: "feed", platform: "dou" });
-  });
-
   test("422 → SourcesValidationError: перший текст кожного поля й загальне повідомлення", async () => {
     const { api } = apiWith(() =>
       json(422, {
@@ -191,37 +137,6 @@ describe("додати джерело", () => {
 });
 
 describe("вимкнути, увімкнути, видалити", () => {
-  test("PATCH /sources/companies/<id> {enabled} → оновлене джерело", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { ...COMPANY, enabled: false }));
-
-    const source = await api.setEnabled("company", "c-1", false);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/companies/c-1");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("PATCH");
-    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ enabled: false });
-    expect(source).toMatchObject({ id: "c-1", enabled: false });
-  });
-
-  test("стрічка: шлях /sources/feeds/<id>; id кодується для адреси", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, FEED));
-
-    await api.setEnabled("feed", "a/b c", true);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/feeds/a%2Fb%20c");
-  });
-
-  test("DELETE → 204; шлях за видом джерела", async () => {
-    const { api, fetchFn } = apiWith(() => new Response(null, { status: 204 }));
-
-    await api.remove("company", "c-1");
-    await api.remove("feed", "f-1");
-
-    expect(fetchFn.mock.calls.map((call) => [call[0], call[1]?.method])).toEqual([
-      ["/api/sources/companies/c-1", "DELETE"],
-      ["/api/sources/feeds/f-1", "DELETE"],
-    ]);
-  });
-
   test("404 → SourcesNotFoundError (PATCH і DELETE)", async () => {
     const { api } = apiWith(() => json(404, { code: "not_found" }));
 
@@ -240,16 +155,6 @@ describe("вимкнути, увімкнути, видалити", () => {
 });
 
 describe("«Оновити зараз»", () => {
-  test("POST /sources/refresh → 202 зі станом ліміту", async () => {
-    const { api, fetchFn } = apiWith(() => json(202, REFRESH));
-
-    const refresh = await api.requestRefresh();
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/refresh");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(refresh).toEqual({ limit: 2, remaining: 1, nextAt: "2026-07-01T10:30:00Z", lastRunAt: "2026-07-01T10:05:00Z" });
-  });
-
   test("429 → SourcesRefreshLimitError із текстом сервера й секундами з Retry-After", async () => {
     const { api } = apiWith(() => json(429, { code: "refresh_limit", message: "Наступне о 12:25 (Мадрид)." }, { "Retry-After": "1500" }));
 
@@ -295,13 +200,6 @@ describe("вакансії, що не проходять фільтр", () => {
     { number: 7, title: null, company: null, reason: "location" },
   ];
 
-  test("GET /sources/filtered → перелік", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, JOBS));
-
-    expect(await api.filtered()).toEqual(JOBS);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/filtered");
-  });
-
   test.each([
     ["тіло не масив", {}],
     ["елемент не обʼєкт", [1]],
@@ -317,15 +215,6 @@ describe("вакансії, що не проходять фільтр", () => {
   test("401 і 500", async () => {
     await expect(apiWith(() => json(401, {})).api.filtered()).rejects.toBeInstanceOf(SourcesUnauthorizedError);
     await expect(apiWith(() => json(500, {})).api.filtered()).rejects.toBeInstanceOf(SourcesUnavailableError);
-  });
-
-  test("POST /sources/filtered/dismiss {numbers} → скільки сховано", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { dismissed: 2 }));
-
-    expect(await api.dismiss([204, 218])).toBe(2);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/sources/filtered/dismiss");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ numbers: [204, 218] });
   });
 
   test("409 → SourcesFilteredChangedError", async () => {

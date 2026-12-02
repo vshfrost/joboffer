@@ -1,11 +1,8 @@
-"""Адаптери altcha для core-тестів: детермінована випадковість і сховище в пам'яті з commit."""
+"""Допоміжне для сценаріїв altcha: детермінована випадковість і розв'язок задачі."""
 
 import base64
 import hashlib
 import json
-from datetime import datetime
-from types import TracebackType
-from typing import Self
 
 # Очевидний тестовий ключ (≥ 32 символи), не секрет.
 TEST_KEY = "test-altcha-hmac-key-0123456789abcdef"
@@ -57,50 +54,3 @@ class CountingAltchaRandom:
 
     def number(self, max_number: int) -> int:
         return min(self._number, max_number)
-
-
-class InMemorySolvedAltchas:
-    def __init__(self, rows: dict[str, datetime]) -> None:
-        self._rows = rows
-
-    async def claim(self, signature: str, expires_at: datetime) -> bool:
-        if signature in self._rows:
-            return False
-        self._rows[signature] = expires_at
-        return True
-
-    async def purge(self, now: datetime) -> None:
-        for signature in [s for s, until in self._rows.items() if until < now]:
-            del self._rows[signature]
-
-
-class InMemoryAltchaUnitOfWork:
-    """Зміни видно лише після `commit()`; вихід без нього їх відкидає."""
-
-    def __init__(self, store: dict[str, datetime]) -> None:
-        self._store = store
-        self._staged: dict[str, datetime] | None = None
-
-    @property
-    def solved_altchas(self) -> InMemorySolvedAltchas:
-        if self._staged is None:
-            raise RuntimeError("UnitOfWork використовується поза `async with`")
-        return InMemorySolvedAltchas(self._staged)
-
-    async def __aenter__(self) -> Self:
-        self._staged = dict(self._store)
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self._staged = None
-
-    async def commit(self) -> None:
-        if self._staged is None:
-            raise RuntimeError("UnitOfWork використовується поза `async with`")
-        self._store.clear()
-        self._store.update(self._staged)

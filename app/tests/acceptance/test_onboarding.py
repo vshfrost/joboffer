@@ -1,10 +1,10 @@
-"""Кроки для features/onboarding_*.feature: use cases онбордингу + in-memory адаптери через портал.
+"""Кроки для features/onboarding_*.feature: use cases онбордингу + Postgres через портал.
 
-Дані користувача кладуться напряму в сховища контекстів (профіль — через справжні use cases профілю),
-а онбординг читає їх через свій unit of work — як це робить Postgres-адаптер.
+Дані користувача кладуться в базу: профіль — через справжні use cases профілю, решта — через репозиторії
+своїх контекстів; онбординг читає їх через свій unit of work.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 
@@ -14,6 +14,7 @@ from pytest_bdd import given as bdd_given
 from pytest_bdd import parsers, scenarios
 from pytest_bdd import then as bdd_then
 from pytest_bdd import when as bdd_when
+from sqlalchemy import text
 
 from application.contracts.actor import Actor, Channel, Scope
 from application.contracts.onboarding import OnboardingData
@@ -25,21 +26,19 @@ from application.contracts.profile import (
 )
 from application.onboarding.use_cases import OnboardingUseCases
 from application.profile.use_cases import ProfileUseCases
-from domain.facts.fact import OriginalCv
+from domain.facts.fact import NewOriginalCv
 from domain.identity.ids import GrantId, UserId
 from domain.identity.session import TokenDigest
-from domain.mail.mail import MailInbox
-from domain.oauth.entities import Grant, StoredToken, TokenKind
+from domain.oauth.entities import Grant, OAuthClient, StoredToken, TokenKind
 from domain.oauth.ids import ClientId
 from domain.oauth.rules import REFRESH_TTL
 from domain.photos.ids import PhotoId
 from domain.photos.photo import NewPhoto
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.onboarding import InMemoryOnboardingUnitOfWork, OnboardingWorld
-from tests.support.photos import InMemoryPhotos
-from tests.support.profile import InMemoryProfileUnitOfWork
+from tests.support.users import create_user
 
 scenarios(
     "features/onboarding_steps.feature",
@@ -69,21 +68,18 @@ def listed(text: str) -> list[str]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.data = OnboardingWorld()
-        self.onboarding = OnboardingUseCases(
-            lambda: InMemoryOnboardingUnitOfWork(self.data), clock
-        )
-        self.profile = ProfileUseCases(
-            lambda: InMemoryProfileUnitOfWork(
-                self.data.profiles, self.data.profiles_saved_at
-            ),
-            clock,
-        )
+        self.uow_factory = uow_factory
+        self.onboarding = OnboardingUseCases(uow_factory, clock)
+        self.profile = ProfileUseCases(uow_factory, clock)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.shown: OnboardingData | None = None
@@ -91,8 +87,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -117,38 +115,80 @@ class World:
         self.shown = self.portal.call(self.onboarding.get_onboarding, self.actor)
         return self.shown
 
-    def connect_claude(self, *, refresh_used: bool) -> None:
+    def connect_claude(self, *, refresh_used: bool, refresh: bool = True) -> None:
+        now = self.clock.now()
+        client = OAuthClient(
+            id=ClientId(self.ids.new()),
+            name="Claude",
+            redirect_uris=("https://claude.ai/api/mcp/auth_callback",),
+            metadata={},
+        )
         grant = Grant(
             id=GrantId(self.ids.new()),
             user_id=self.actor.user_id,
-            client_id=ClientId(self.ids.new()),
+            client_id=client.id,
             resource="https://example.test/mcp",
-            created_at=self.clock.now(),
+            created_at=now,
         )
-        self.data.oauth.grants[grant.id] = grant
-        for kind in (TokenKind.ACCESS, TokenKind.REFRESH):
-            digest = TokenDigest.from_token(f"{kind}-{grant.id}")
-            self.data.oauth.tokens[digest] = StoredToken(
-                digest=digest,
-                kind=kind,
-                grant_id=grant.id,
-                expires_at=self.clock.now() + REFRESH_TTL,
-                consumed_at=(
-                    self.clock.now()
-                    if refresh_used and kind is TokenKind.REFRESH
-                    else None
-                ),
-            )
+        kinds = (
+            (TokenKind.ACCESS, TokenKind.REFRESH) if refresh else (TokenKind.ACCESS,)
+        )
+
+        async def seed() -> None:
+            async with self.uow_factory() as uow:
+                await uow.oauth_clients.add(client, now)
+                await uow.grants.add(grant)
+                for kind in kinds:
+                    await uow.oauth_tokens.add(
+                        StoredToken(
+                            digest=TokenDigest.from_token(f"{kind}-{grant.id}"),
+                            kind=kind,
+                            grant_id=grant.id,
+                            expires_at=now + REFRESH_TTL,
+                            consumed_at=(
+                                now
+                                if refresh_used and kind is TokenKind.REFRESH
+                                else None
+                            ),
+                        )
+                    )
+                await uow.commit()
+
+        self.portal.call(seed)
 
     def revoke_claude(self) -> None:
-        for grant_id, grant in list(self.data.oauth.grants.items()):
-            if grant.user_id == self.actor.user_id:
-                self.data.oauth.grants[grant_id] = grant.revoke(self.clock.now())
+        async def revoke() -> None:
+            async with self.uow_factory() as uow:
+                await uow.session.execute(
+                    text(
+                        "UPDATE oauth_grants SET revoked_at = :at WHERE user_id = :user"
+                    ),
+                    {"at": self.clock.now(), "user": self.actor.user_id.value},
+                )
+                await uow.commit()
+
+        self.portal.call(revoke)
+
+    def in_database(self, action: Callable[[Any, UserId], Awaitable[object]]) -> None:
+        """Записує дані користувача в репозиторій чужого для онбордингу контексту."""
+        user_id = self.actor.user_id
+
+        async def run() -> None:
+            async with self.uow_factory() as uow:
+                await action(uow, user_id)
+                await uow.commit()
+
+        self.portal.call(run)
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def shown(world: World) -> OnboardingData:
@@ -214,6 +254,11 @@ def claude_refresh_used(world: World) -> None:
     world.connect_claude(refresh_used=True)
 
 
+@setup(r"^Claude підключено: грант діє, є лише access-токен$")
+def claude_access_only(world: World) -> None:
+    world.connect_claude(refresh_used=False, refresh=False)
+
+
 @setup(r"^я відкликав грант Claude$")
 def revoke_claude(world: World) -> None:
     world.revoke_claude()
@@ -226,35 +271,30 @@ def days_passed(world: World, days: str) -> None:
 
 @setup(r"^я зберіг оригінал CV$")
 def save_original_cv(world: World) -> None:
-    world.data.facts.cvs[world.actor.user_id] = OriginalCv(
-        "Alice Example\nPython developer", "cv.pdf", world.clock.now()
+    cv = NewOriginalCv(text="Alice Example\nPython developer", file_name="cv.pdf")
+    world.in_database(
+        lambda uow, user_id: uow.original_cvs.save(user_id, cv, world.clock.now())
     )
 
 
 @setup(r"^я додав фото$")
 def add_photo(world: World) -> None:
     photo = NewPhoto(data=b"jpeg", width=858, height=960)
-    world.portal.call(
-        InMemoryPhotos(world.data.photos).add,
-        world.actor.user_id,
-        PhotoId(world.ids.new()),
-        photo,
-        world.clock.now(),
+    world.in_database(
+        lambda uow, user_id: uow.photos.add(
+            user_id, PhotoId(world.ids.new()), photo, world.clock.now()
+        )
     )
 
 
 @setup(r"^я видалив фото (?P<number>\d+)$")
 def delete_photo(world: World, number: str) -> None:
-    world.portal.call(
-        InMemoryPhotos(world.data.photos).delete, world.actor.user_id, int(number)
-    )
+    world.in_database(lambda uow, user_id: uow.photos.delete(user_id, int(number)))
 
 
 @setup(r"^у мене є особиста адреса пошти$")
 def mail_address(world: World) -> None:
-    world.data.mail.inboxes[world.actor.user_id] = MailInbox(
-        "a" * 12, world.clock.now()
-    )
+    world.in_database(lambda uow, user_id: uow.mail_inboxes.ensure(user_id))
 
 
 @setup(r"^у мене зроблено всі обов'язкові кроки$")

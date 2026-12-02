@@ -1,4 +1,4 @@
-"""Кроки для features/photos_*.feature і documents_photo.feature: use cases фото й документів + in-memory адаптери.
+"""Кроки для features/photos_*.feature і documents_photo.feature: use cases фото й документів + Postgres.
 
 Нормалізація Pillow — адаптер, у core-наборі його нема: фейк `SizedProcessor` читає розмір кадру з префікса файлу
 («IMG 858x960 …»), а правила рамки застосовує справжній `check_frame` з домену. Усе інше — справжні use cases.
@@ -8,10 +8,7 @@
 """
 
 import re
-from dataclasses import replace
 from datetime import timedelta
-from types import TracebackType
-from typing import Self
 
 import pytest
 from anyio.from_thread import BlockingPortal
@@ -22,14 +19,13 @@ from pytest_bdd import when as bdd_when
 
 from application.contracts.documents import CoverLetterData, CvBriefData
 from application.contracts.photos import PhotoData, PhotoLibraryData
-from application.documents.use_cases import DocumentUseCases
 from application.photos.use_cases import PhotoUseCases
 from domain.documents.document import DocumentKind
-from domain.identity.ids import UserId
 from domain.photos.photo import NewPhoto
 from domain.shared.errors import InvalidValue
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
+from tests.acceptance.test_documents import World as DocumentsWorld
 from tests.acceptance.test_documents import (
-    FakePrompts,
     action,
     cv_data,
     letter_text,
@@ -37,12 +33,9 @@ from tests.acceptance.test_documents import (
     rx,
     setup,
 )
-from tests.acceptance.test_documents import World as DocumentsWorld
 from tests.support.clock import FakeClock
-from tests.support.documents import DocumentStore, InMemoryDocumentUnitOfWork
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.photos import InMemoryPhotos
-from tests.support.photos import Store as PhotoStore
 
 scenarios(
     "features/photos_upload.feature",
@@ -73,57 +66,6 @@ class SizedProcessor:
         )
 
 
-class DetachingPhotos(InMemoryPhotos):
-    """Видалення фото, як FK `ON DELETE SET NULL` у Postgres: документи лишаються, але без фото."""
-
-    def __init__(self, store: PhotoStore, documents: DocumentStore) -> None:
-        super().__init__(store)
-        self._documents = documents
-
-    async def delete(self, user_id: UserId, number: int) -> bool:
-        deleted = await super().delete(user_id, number)
-        if deleted:
-            for key, document in list(self._documents.documents.items()):
-                if key[0] == user_id and document.photo_number == number:
-                    self._documents.documents[key] = replace(
-                        document, photo_number=None
-                    )
-        return deleted
-
-
-class PhotoUnitOfWork:
-    """Транзакція фото на тих самих сховищах, що й документи: видалення бачить документи."""
-
-    def __init__(self, photos: PhotoStore, documents: DocumentStore) -> None:
-        self._store = photos
-        self._documents = documents
-        self._staged: PhotoStore | None = None
-
-    @property
-    def photos(self) -> DetachingPhotos:
-        assert self._staged is not None, "UnitOfWork поза `async with`"
-        return DetachingPhotos(self._staged, self._documents)
-
-    async def __aenter__(self) -> Self:
-        self._staged = self._store.copy()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self._staged = None
-
-    async def commit(self) -> None:
-        assert self._staged is not None, "UnitOfWork поза `async with`"
-        self._store.photos = self._staged.photos
-        self._store.data = self._staged.data
-        self._store.counters = self._staged.counters
-        self._store.ids = self._staged.ids
-
-
 def image(width: str, height: str, size: int | None = None) -> bytes:
     """Файл-«картинка» кадру `width` × `height`, за потреби добитий пробілами до `size` байтів."""
     data = f"IMG {width}x{height}".encode()
@@ -132,30 +74,16 @@ def image(width: str, height: str, size: int | None = None) -> bytes:
 
 class World(DocumentsWorld):
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
-        super().__init__(portal, clock, ids)
-        self.photo_store = PhotoStore()
+        super().__init__(portal, clock, ids, uow_factory, db)
         self.processor = SizedProcessor()
-        self.photos = PhotoUseCases(
-            lambda: PhotoUnitOfWork(self.photo_store, self.docs_store),
-            self.processor,
-            clock,
-            ids,
-        )
-        self.documents = DocumentUseCases(
-            lambda: InMemoryDocumentUnitOfWork(
-                self.jobs_store,
-                self.docs_store,
-                self.facts_store,
-                self.profiles,
-                self.photo_store,
-            ),
-            clock,
-            ids,
-            FakePrompts(),
-            self.pdf.output(),
-        )
+        self.photos = PhotoUseCases(uow_factory, self.processor, clock, ids)
         self.added: PhotoData | None = None
         self.library: PhotoLibraryData | None = None
         self.read: bytes | None = None
@@ -166,8 +94,9 @@ class World(DocumentsWorld):
         self.library = None
         self.read = None
 
-    def add_photo(self, data: bytes, label: str = "") -> None:
-        self.clock.advance(timedelta(minutes=1))
+    def add_photo(self, data: bytes, label: str = "", pause: bool = True) -> None:
+        if pause:
+            self.clock.advance(timedelta(minutes=1))
         self.added = self.attempt(
             lambda: self.photos.add_photo(self.actor, data, label)
         )
@@ -181,8 +110,14 @@ class World(DocumentsWorld):
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 # --- хто я, вакансії, факти -----------------------------------------------------------------
@@ -225,6 +160,16 @@ def add_photo(world: World, w: str, h: str) -> None:
 )
 def add_photo_labelled(world: World, w: str, h: str, label: str) -> None:
     world.add_photo(image(w, h), label)
+
+
+@bdd_given(
+    rx(
+        r'^я додав без паузи фото (?P<w>\d+) × (?P<h>\d+) з підписом "(?P<label>[^"]*)"$'
+    )
+)
+def add_photo_without_pause(world: World, w: str, h: str, label: str) -> None:
+    world.add_photo(image(w, h), label, pause=False)
+    assert world.error is None, world.error
 
 
 @bdd_when(
@@ -464,7 +409,13 @@ def saved_without_photo(world: World) -> None:
 
 
 def rendered_photo_bytes(world: World, number: int) -> bytes:
-    stored = world.photo_store.data[(world.actor.user_id, number)]
+
+    async def read() -> bytes | None:
+        async with world.uow_factory() as uow:
+            return await uow.photos.data(world.actor.user_id, number)
+
+    stored = world.portal.call(read)
+    assert stored is not None
     return stored
 
 

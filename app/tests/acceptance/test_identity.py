@@ -1,4 +1,4 @@
-"""Кроки для features/identity.feature: use cases + in-memory адаптери через портал."""
+"""Кроки для features/identity.feature: use cases + Postgres через портал."""
 
 from collections.abc import Awaitable, Callable
 
@@ -8,11 +8,12 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from application.contracts.identity import Authenticate, CreateUser, UserView
 from application.identity.use_cases import IdentityUseCases
-from domain.identity.ids import UserId
+from domain.identity.email import Email
 from domain.identity.user import User
 from domain.shared.errors import DomainError, InvalidValue
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.identity import FakePasswordHasher, InMemoryIdentityUnitOfWork
+from tests.support.identity import FakePasswordHasher
 from tests.support.ids import SequentialIds
 
 scenarios("features/identity.feature")
@@ -22,31 +23,25 @@ class Outcome:
     def __init__(self) -> None:
         self.user: UserView | None = None
         self.errors: list[DomainError] = []
+        self.last_failed = False
 
     def run(
         self, portal: BlockingPortal, action: Callable[[], Awaitable[UserView]]
     ) -> None:
+        self.last_failed = False
         try:
             self.user = portal.call(action)
         except DomainError as error:
+            self.last_failed = True
+            self.user = None
             self.errors.append(error)
 
 
 @pytest.fixture
-def store() -> dict[UserId, User]:
-    return {}
-
-
-@pytest.fixture
 def identity(
-    store: dict[UserId, User], clock: FakeClock, ids: SequentialIds
+    uow_factory: UnitOfWorkFactory, clock: FakeClock, ids: SequentialIds
 ) -> IdentityUseCases:
-    return IdentityUseCases(
-        lambda: InMemoryIdentityUnitOfWork(store),
-        clock,
-        ids,
-        FakePasswordHasher(),
-    )
+    return IdentityUseCases(uow_factory, clock, ids, FakePasswordHasher())
 
 
 @pytest.fixture
@@ -139,7 +134,7 @@ def user_created(outcome: Outcome, email: str, name: str) -> None:
 
 @then(parsers.parse('вхід успішний для "{email}"'))
 def logged_in(outcome: Outcome, email: str) -> None:
-    assert outcome.errors == []
+    assert outcome.last_failed is False
     assert outcome.user is not None
     assert outcome.user.email == email
 
@@ -158,8 +153,15 @@ def different_ids(registered: dict[str, UserView], first: str, second: str) -> N
 @then(
     parsers.parse('у сховищі хеш пароля користувача "{email}" не містить "{password}"')
 )
-def hash_has_no_password(store: dict[UserId, User], email: str, password: str) -> None:
-    (user,) = [user for user in store.values() if user.email.value == email]
+def hash_has_no_password(
+    portal: BlockingPortal, uow_factory: UnitOfWorkFactory, email: str, password: str
+) -> None:
+    async def stored() -> User | None:
+        async with uow_factory() as uow:
+            return await uow.users.find_by_email(Email(email))
+
+    user = portal.call(stored)
+    assert user is not None
     assert user.password_hash is not None
     assert user.password_hash.value
     assert password not in user.password_hash.value

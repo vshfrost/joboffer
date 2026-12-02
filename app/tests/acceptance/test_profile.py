@@ -1,13 +1,13 @@
-"""Кроки для features/profile*.feature: use cases профілю + in-memory адаптери через портал.
+"""Кроки для features/profile*.feature: use cases профілю + Postgres через портал.
 
 Списки в кроках — елементи через «;»: у «Якщо» тексти (ролі, слова, синоніми) йдуть у use case
 як є, з пробілами й порожніми, а значення enum-ів (рівні, формати) — обрізаними, бо вводить їх
 не людина, а вибір у формі. У «Тоді» списки порівнюються обрізаними. Порожній рядок — порожній список.
 """
 
+import asyncio
 import inspect
 from collections.abc import Callable
-from datetime import datetime
 
 import pytest
 from anyio.from_thread import BlockingPortal
@@ -28,11 +28,12 @@ from application.contracts.profile import (
 )
 from application.profile.use_cases import ProfileUseCases
 from domain.identity.ids import UserId
-from domain.profile.profile import Profile
 from domain.shared.errors import DomainError, InvalidFields
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.profile import InMemoryProfileUnitOfWork
+from tests.support.users import create_user
 
 scenarios(
     "features/profile.feature",
@@ -143,15 +144,19 @@ FULL = ProfileData(
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
+        self.clock = clock
         self.ids = ids
-        self.store: dict[UserId, Profile] = {}
-        self.saved_at: dict[UserId, datetime] = {}
-        self.use_cases = ProfileUseCases(
-            lambda: InMemoryProfileUnitOfWork(self.store, self.saved_at), clock
-        )
+        self.uow_factory = uow_factory
+        self.db = db
+        self.use_cases = ProfileUseCases(uow_factory, clock)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.before: ProfileData | None = None
@@ -159,8 +164,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -202,8 +209,14 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 # --- хто я --------------------------------------------------------------------------------
@@ -382,6 +395,42 @@ def save_n_locations(world: World, count: str) -> None:
         for number in range(int(count))
     )
     world.save(LocationsData(locations=rows))
+
+
+@when(re(r'^я одночасно (\d+) рази зберігаю локації: то "([^"]*)", то "([^"]*)"$'))
+def save_locations_concurrently(
+    world: World, rounds: str, first: str, second: str
+) -> None:
+    sections = [
+        LocationsData(
+            locations=tuple(
+                LocationData(place=place, work_modes=("remote",))
+                for place in shown_list(order)
+            )
+        )
+        for order in (first, second)
+    ]
+
+    async def race() -> None:
+        await asyncio.gather(
+            *(
+                world.use_cases.save_section(world.actor, section)
+                for section in sections * int(rounds)
+            )
+        )
+
+    world.error = None
+    try:
+        world.portal.call(race)
+    except DomainError as error:
+        world.error = error
+
+
+@then(re(r'^локації збережені цілим списком: або "([^"]*)", або "([^"]*)"$'))
+def locations_whole(world: World, first: str, second: str) -> None:
+    assert world.error is None, world.error
+    saved = [location.place for location in world.profile().locations.locations]
+    assert saved in (shown_list(first), shown_list(second))
 
 
 @then(re(r'^локації за порядком: "([^"]*)"$'))
@@ -639,12 +688,12 @@ def replace_with_errors(world: World, pay: str, place: str, email: str) -> None:
 
 @then("у сховищі профілів нічого немає")
 def nothing_stored(world: World) -> None:
-    assert world.store == {}
+    assert world.db.count("profiles") == 0
 
 
 @then(re(r"^у сховищі профілів — (\d+) користувачі$"))
 def stored_users(world: World, count: str) -> None:
-    assert len(world.store) == int(count)
+    assert world.db.count("profiles") == int(count)
 
 
 @then("мій профіль не змінився")

@@ -1,5 +1,6 @@
-"""Кроки для features/oauth.feature: use cases OAuth + in-memory адаптери через портал."""
+"""Кроки для features/oauth.feature: use cases OAuth + Postgres через портал."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from uuid import UUID
@@ -16,13 +17,18 @@ from application.contracts.oauth import (
 )
 from application.oauth.use_cases import OAuthServices, OAuthUseCases
 from application.ports.audit import AuditEvent
+from domain.identity.email import Email
 from domain.identity.ids import UserId
+from domain.identity.password import PasswordHash
 from domain.identity.session import TokenDigest
+from domain.identity.user import DisplayName, User
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.oauth.redirect import RedirectAllowlist
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.oauth import InMemoryOAuthUnitOfWork, InMemoryPending, OAuthStore
+from tests.support.oauth import InMemoryPending
 from tests.support.sessions import SequentialTokens
 
 scenarios("features/oauth.feature")
@@ -63,6 +69,7 @@ class World:
         self.granted: AuthorizationGranted | None = None
         self.granted_by_user: dict[str, AuthorizationGranted] = {}
         self.pairs: dict[str, list[TokenPair]] = {}
+        self.race_pairs = 0
 
     def run[T](self, action: Callable[[], Awaitable[T]]) -> T | None:
         try:
@@ -89,13 +96,15 @@ class World:
     def begin(self, request: AuthorizationRequest) -> None:
         self.rid = self.run(lambda: self.oauth.begin_authorization(request))
 
+    def collect_race(self, user: str, results: list[object]) -> None:
+        """Підсумок двох одночасних обмінів: пари токенів переможця й помилки решти."""
+        pairs = [item for item in results if isinstance(item, TokenPair)]
+        self.race_pairs = len(pairs)
+        self.pairs.setdefault(user, []).extend(pairs)
+        self.errors.extend(item for item in results if isinstance(item, DomainError))
+
     def last_pair(self, user: str) -> TokenPair:
         return self.pairs[user][-1]
-
-
-@pytest.fixture
-def store() -> OAuthStore:
-    return OAuthStore()
 
 
 @pytest.fixture
@@ -106,7 +115,7 @@ def audit() -> RecordingAudit:
 @pytest.fixture
 def world(
     portal: BlockingPortal,
-    store: OAuthStore,
+    uow_factory: UnitOfWorkFactory,
     clock: FakeClock,
     ids: SequentialIds,
     audit: RecordingAudit,
@@ -119,9 +128,23 @@ def world(
         allowlist=RedirectAllowlist(),
         audit=audit,
     )
-    oauth = OAuthUseCases(
-        lambda: InMemoryOAuthUnitOfWork(store), InMemoryPending(), services
-    )
+    oauth = OAuthUseCases(uow_factory, InMemoryPending(), services)
+
+    async def create_users() -> None:
+        async with uow_factory() as uow:
+            for name, user_id in USERS.items():
+                await uow.users.add(
+                    User.register(
+                        id=user_id,
+                        email=Email(f"user{user_id.value.int}@example.com"),
+                        display_name=DisplayName(name),
+                        password_hash=PasswordHash("fake$0001$existing"),
+                        now=clock.now(),
+                    )
+                )
+            await uow.commit()
+
+    portal.call(create_users)
     return World(portal, oauth, {})
 
 
@@ -344,15 +367,20 @@ def grants_differ(world: World) -> None:
 
 
 @then("у сховищі лише дайджести кодів і токенів")
-def only_digests(world: World, store: OAuthStore) -> None:
+def only_digests(world: World, db: Database) -> None:
     secrets = [world.granted_by_user["Богдан"].code]
     secrets += [
         secret
         for pair in world.pairs["Богдан"]
         for secret in (pair.access_token, pair.refresh_token)
     ]
-    assert set(store.tokens) >= {TokenDigest.from_token(secret) for secret in secrets}
-    dump = repr(store)
+    stored = {digest for (digest,) in db.rows("SELECT digest FROM oauth_tokens")}
+    assert stored >= {TokenDigest.from_token(secret).value for secret in secrets}
+    dump = " ".join(
+        row[0]
+        for table in ("oauth_tokens", "oauth_grants", "oauth_clients")
+        for row in db.rows(f"SELECT t::text FROM {table} t")  # noqa: S608
+    )
     assert all(secret not in dump for secret in secrets)
 
 
@@ -375,14 +403,14 @@ def audit_without_secrets(world: World, audit: RecordingAudit) -> None:
 
 
 @then(parsers.parse('у сховищі лишається лише refresh користувача "{user}"'))
-def only_refresh_left(world: World, store: OAuthStore, user: str) -> None:
+def only_refresh_left(world: World, db: Database, user: str) -> None:
     refresh = TokenDigest.from_token(world.last_pair(user).refresh_token)
-    assert set(store.tokens) == {refresh}
+    assert db.rows("SELECT digest FROM oauth_tokens") == [(refresh.value,)]
 
 
 @then("у сховищі немає ні токенів, ні грантів")
-def store_empty(store: OAuthStore) -> None:
-    assert (store.tokens, store.grants) == ({}, {})
+def store_empty(db: Database) -> None:
+    assert (db.count("oauth_tokens"), db.count("oauth_grants")) == (0, 0)
 
 
 @then(parsers.parse('клієнта з ідентифікатором "{raw}" не знайдено'))
@@ -393,8 +421,8 @@ def raw_client_not_found(world: World, raw: str) -> None:
 
 @given("клієнт зник із сховища")
 @when("клієнт зникає зі сховища")
-def client_vanishes(store: OAuthStore) -> None:
-    store.clients.clear()
+def client_vanishes(db: Database) -> None:
+    db.execute("DELETE FROM oauth_clients")
 
 
 @then("запит на вхід нічого не описує")
@@ -409,10 +437,46 @@ def unknown_pending_describes_nothing(world: World, rid: str) -> None:
     assert world.portal.call(world.oauth.describe_pending, rid) is None
 
 
-@given("конкурентний обмін устигає спалити токен раніше")
-@when("конкурентний обмін устигає спалити токен раніше")
-def lose_race(store: OAuthStore) -> None:
-    store.lose_consume_race = True
+@when(parsers.parse('клієнт "{client}" двічі одночасно обмінює код на токени'))
+def exchange_code_twice(world: World, client: str) -> None:
+    granted = world.granted
+    assert granted is not None
+
+    async def race() -> list[object]:
+        return list(
+            await asyncio.gather(
+                world.oauth.exchange_code(CLIENT_IDS[client], granted.code),
+                world.oauth.exchange_code(CLIENT_IDS[client], granted.code),
+                return_exceptions=True,
+            )
+        )
+
+    world.collect_race("Богдан", world.portal.call(race))
+
+
+@when(
+    parsers.parse(
+        'клієнт "{client}" двічі одночасно оновлює токени за refresh користувача "{user}"'
+    )
+)
+def refresh_twice(world: World, client: str, user: str) -> None:
+    token = world.last_pair(user).refresh_token
+
+    async def race() -> list[object]:
+        return list(
+            await asyncio.gather(
+                world.oauth.exchange_refresh(CLIENT_IDS[client], token),
+                world.oauth.exchange_refresh(CLIENT_IDS[client], token),
+                return_exceptions=True,
+            )
+        )
+
+    world.collect_race(user, world.portal.call(race))
+
+
+@then(parsers.parse("видано рівно {count:d} пару токенів"))
+def pairs_issued(world: World, count: int) -> None:
+    assert world.race_pairs == count
 
 
 @then(parsers.parse('клієнт "{client}" бачить свій код'))

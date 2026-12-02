@@ -22,7 +22,7 @@ from domain.mail.mail import (
 from domain.mail.sender_auth import SenderAuth
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.system import RandomIds
-from tests.integration.test_jobs_repository import ALICE, BOB, uow
+from tests.integration.jobs_support import ALICE, BOB, uow
 from tests.support import linkedin_alerts
 from tests.support.clock import FakeClock
 from tests.support.mail import FakeMailbox, auth_headers

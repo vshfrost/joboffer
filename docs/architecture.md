@@ -19,13 +19,21 @@ app/bootstrap/       єдине місце, де все з'єднується (s
 ```
 app/tests/
   unit/          domain без IO (детермінований час і ID, заборона мережі й файлів); поведінку use case-ів описують сценарії в acceptance/, не unit-тести
-  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч
+  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч; без мережі й файлів, але з Postgres там, де кроки просять фікстуру `uow_factory`
   composition/   публічний API Settings (prod-гард, сесії)
-  contracts/     адаптери й текстові артефакти без БД: Gmail, PDF, джерела, схеми MCP-тулів, промпти, шаблони, compose і Caddyfile
-  integration/   справжні зовнішні сервіси: Postgres через testcontainers (репозиторії, HTTP, MCP-тули, міграції)
-  e2e/           застосунок наскрізь через транспорти, без БД
-  support/       in-memory адаптери й фікстури для core-тестів
+  contracts/     адаптери й текстові артефакти без БД: Gmail, PDF, джерела, промпти, шаблони, compose і Caddyfile
+  integration/   справжні зовнішні сервіси: Postgres через testcontainers (репозиторії, міграції)
+  transport/     HTTP і MCP лише як транспорт, на тому ж Postgres: таблиця «кожен маршрут вимагає сесію і CSRF», таблиця «помилка → статус і код»,
+                 чужий об'єкт → 404, по одному щасливому запиту на маршрут і на MCP-інструмент, знімок схем тулів
+  support/       in-memory адаптери й фікстури для core-тестів; `postgres.py` — Postgres на воркер xdist
 ```
+
+Сценарії на Postgres (identity, sessions, signup, signup_invites, google_login, oauth, onboarding, profile, jobs, facts, gaps, analysis, triage,
+applications, documents, photos, scenarios, full_flow) беруть
+`UnitOfWorkFactory` з фікстури `uow_factory` (`tests/acceptance/conftest.py`): перед сценарієм усі таблиці порожні (один
+`TRUNCATE … CASCADE`), заборона IO знята лише для з'єднання з цією базою. Решта сценаріїв ще на in-memory адаптерах
+(`tests/support/<контекст>.py`) і переходять по контекстах. Нова поведінка репозиторію чи API — рядок сценарію, а не тест у `integration/` чи `transport/`.
+Щоб побачити, що лежить у базі (кількість рядків, дайджести), крок бере фікстуру `db` (`tests/support/database.py`).
 
 Кроки pytest-bdd синхронні; async use case викликається через фікстуру `portal`:
 `portal.call(use_case, command)`.
@@ -52,6 +60,16 @@ app/application/ports/<контекст>.py       репозиторій і unit
 app/application/<контекст>/use_cases.py   єдине місце правил
 app/infrastructure/db/<контекст>/         таблиця й репозиторій
 app/infrastructure/http/<контекст>.py     запит → команда → use case → відповідь
-app/tests/support/<контекст>.py           in-memory адаптери для core-тестів
-app/tests/acceptance/features/            правила без бази (BDD, `# language: uk`)
+app/tests/support/<контекст>.py           in-memory адаптери для сценаріїв, які ще не на Postgres
+app/tests/acceptance/features/            правила (BDD, `# language: uk`)
 ```
+
+## Транспортні тести
+
+`app/tests/transport/` перевіряє лише транспорт; правила предметної області сюди не додавай: `use case → сценарій Gherkin`.
+
+- Новий HTTP-маршрут — рядок у `ROUTES` (`test_http.py`); `test_every_route_of_the_app_is_in_a_table` звіряє таблицю з OpenAPI і падає, якщо рядка нема.
+  Дані, яких сам HTTP не створює (аналіз, теми, листи), сідають методами `User` у `support.py` через use cases.
+- Новий MCP-тул — рядок у `CASES` (`test_mcp.py`): виклик плюс посів іншими тулами; тест повноти звіряє таблицю зі справжнім `tools/list`.
+- Опис чи схема тула змінилися навмисно: `UPDATE_SNAPSHOT=1 uv run pytest tests/transport/test_mcp_schema.py` і перегляньте diff `mcp_tools.snapshot.json`.
+- Тести документів потребують `pdftotext` (poppler-utils) і pango з harfbuzz-subset; без них шість викликів документних тулів падають локально й проходять у CI.

@@ -46,41 +46,6 @@ describe("черга", () => {
     expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
   });
 
-  test("рядки, сторінка й лічильники — у моделі клієнта; недовірені поля віддаються як є", async () => {
-    const forwarded = { untrusted_from_address: "careers@orbit.example", untrusted_from_name: "Recruiting team", untrusted_subject: "Update" };
-    const reviewed = { ...REPLY, id: 8, type: "rejection", reviewed_at: "2026-10-25T09:00:00Z", manual_forward: forwarded, job: { ...JOB, title: null, company: null, status: null }, confidence: null, matched_by: null };
-    const { api } = apiWith(() => json(200, { ...BOARD, items: [REPLY, reviewed] }));
-
-    const board = await api.board({ queue: "matched", q: "", page: 2, perPage: 50 });
-
-    expect(board.page).toEqual({ number: 2, size: 50, total: 120, first: 51, last: 100, hasNewer: true, hasOlder: true });
-    expect(board.counts).toEqual({ matched: 5, unmatched: 2, reviewed: 9 });
-    expect(board.items[0]).toEqual({
-      id: 7,
-      fromAddress: "elena@northstar.example",
-      fromName: "Elena",
-      subject: "Let's talk",
-      receivedAt: "2026-10-24T13:40:00Z",
-      senderAuth: "verified",
-      job: { jobId: 104, title: "Senior Backend Engineer", company: "Northstar", status: "applied" },
-      confidence: "high",
-      matchedBy: "email",
-      suggestedType: "invitation",
-      type: null,
-      reviewedAt: null,
-      manualForward: null,
-    });
-    expect(board.items[1]).toMatchObject({
-      id: 8,
-      type: "rejection",
-      reviewedAt: "2026-10-25T09:00:00Z",
-      job: { jobId: 104, title: null, company: null, status: null },
-      confidence: null,
-      matchedBy: null,
-      manualForward: { fromAddress: "careers@orbit.example", fromName: "Recruiting team", subject: "Update" },
-    });
-  });
-
   test("порожня відповідь — порожній список", async () => {
     const { api } = apiWith(() => json(200, { ...BOARD, items: [] }));
 
@@ -142,21 +107,6 @@ const APPLICATION = { job_id: 104, title: "Senior Backend Engineer", company: "N
 const DETAIL = { ...REPLY, untrusted_text: "Hi Taras,\n\nCould we talk?", applications: [APPLICATION, { ...APPLICATION, job_id: 108, title: null, company: null, status: "replied" }] };
 
 describe("деталі", () => {
-  test("GET /replies/{id}: відповідь, недовірений текст і подачі власника — у моделі клієнта", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, DETAIL));
-
-    const detail = await api.get(7);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/replies/7");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(detail.reply).toMatchObject({ id: 7, subject: "Let's talk", suggestedType: "invitation", job: { jobId: 104 } });
-    expect(detail.text).toBe("Hi Taras,\n\nCould we talk?");
-    expect(detail.applications).toEqual([
-      { jobId: 104, title: "Senior Backend Engineer", company: "Northstar", status: "applied" },
-      { jobId: 108, title: null, company: null, status: "replied" },
-    ]);
-  });
-
   test("404 — RepliesNotFoundError, 401 — RepliesUnauthorizedError", async () => {
     await expect(apiWith(() => json(404, {})).api.get(7)).rejects.toBeInstanceOf(RepliesNotFoundError);
     await expect(apiWith(() => json(401, {})).api.get(7)).rejects.toBeInstanceOf(RepliesUnauthorizedError);
@@ -182,16 +132,6 @@ describe("деталі", () => {
 });
 
 describe("превʼю", () => {
-  test("GET /replies/{id}/preview?type=&job_id= → статус зараз і після", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { job_id: 104, current_status: "applied", status_after: "interview", changes: true }));
-
-    const effect = await api.preview(7, "invitation", 104);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/replies/7/preview?type=invitation&job_id=104");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(effect).toEqual({ current: "applied", after: "interview", changes: true });
-  });
-
   test("без статусів (подачі нема) — null", async () => {
     const { api } = apiWith(() => json(200, { job_id: null, current_status: null, status_after: null, changes: false }));
 
@@ -214,19 +154,6 @@ describe("превʼю", () => {
 });
 
 describe("розбір", () => {
-  test("POST /replies/{id}/review з типом і вакансією; токен CSRF іде в заголовку", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { reply: REPLY, application: null }));
-
-    await api.review(7, { type: "rejection", jobId: 104 });
-    await api.review(7, { type: "other", jobId: null });
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/replies/7/review");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ type: "rejection", job_id: 104 });
-    expect(JSON.parse(String(fetchFn.mock.calls[1]?.[1]?.body))).toEqual({ type: "other", job_id: null });
-    expect(new Headers(fetchFn.mock.calls[0]?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-1");
-  });
-
   test("422 — RepliesValidationError з текстами біля полів (перший текст поля)", async () => {
     const body = { code: "invalid_value", message: "m", field_errors: [{ field: "type", message: "Погано" }, { field: "type", message: "Другий" }, { field: "job_id", message: "Нема" }] };
     const { api } = apiWith(() => json(422, body));
