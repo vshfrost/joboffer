@@ -15,18 +15,6 @@ function apiWith(respond: () => Response | Promise<Response>) {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("GET /prompts", () => {
-  test("віддає шаблони дослівно, за ключами сервера", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-
-    const prompts = await api.load();
-
-    const [path, init] = fetchFn.mock.calls[0] ?? [];
-    expect(path).toBe("/api/prompts");
-    expect(init?.method).toBe("GET");
-    expect(prompts).toEqual(BODY);
-    expect(prompts["onboarding/setup"]).toBe("текст onboarding/setup\n");
-  });
-
   test("зайвий ключ у відповіді не заважає", async () => {
     const { api } = apiWith(() => json(200, { ...BODY, "requests/new": "x" }));
 

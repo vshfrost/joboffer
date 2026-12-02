@@ -14,13 +14,6 @@ const FACT = {
   created_at: "2026-10-20T10:00:00Z",
   updated_at: "2026-10-21T10:00:00Z",
 };
-const KINDS = ["experience", "achievement", "project", "skill", "education", "language"].map((kind) => ({
-  kind,
-  total: 0,
-  confirmed: 0,
-  unconfirmed: 0,
-}));
-const LIBRARY = { facts: [FACT], counts: { total: 1, confirmed: 0, unconfirmed: 1, kinds: KINDS } };
 
 /** Межа — fetch: відповідь або збій мережі. */
 function apiWith(respond: (input: string, init: RequestInit | undefined) => Response | Promise<Response>) {
@@ -38,15 +31,6 @@ const errors = (message: string, fields: [string, string][]) => ({
 });
 
 describe("list", () => {
-  test("GET /api/facts і розбір фактів у модель клієнта", async () => {
-    const { api, fetchFn } = apiWith(() => reply(200, LIBRARY));
-    expect(await api.list()).toEqual([
-      { id: 7, kind: "skill", text: "Python", confirmed: false, source: "chat", jobId: 12, createdAt: "2026-10-20T10:00:00Z", updatedAt: "2026-10-21T10:00:00Z" },
-    ]);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/facts");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-  });
-
   test("відповідь не за контрактом чи не 200 — FactsUnavailableError", async () => {
     await expect(apiWith(() => reply(500)).api.list()).rejects.toBeInstanceOf(FactsUnavailableError);
     await expect(apiWith(() => reply(200, { facts: "ні" })).api.list()).rejects.toBeInstanceOf(FactsUnavailableError);
@@ -61,13 +45,6 @@ describe("list", () => {
 });
 
 describe("originalCv", () => {
-  test("GET /api/facts/original-cv у модель клієнта", async () => {
-    const body = { file_name: "cv.pdf", text: "Текст CV", saved_at: "2026-10-20T08:00:00Z" };
-    const { api, fetchFn } = apiWith(() => reply(200, body));
-    expect(await api.originalCv()).toEqual({ fileName: "cv.pdf", text: "Текст CV", savedAt: "2026-10-20T08:00:00Z" });
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/facts/original-cv");
-  });
-
   test("файл без назви — fileName null", async () => {
     const { api } = apiWith(() => reply(200, { file_name: null, text: "x", saved_at: "2026-10-20T08:00:00Z" }));
     expect((await api.originalCv())?.fileName).toBeNull();
@@ -84,15 +61,6 @@ describe("originalCv", () => {
 });
 
 describe("confirm", () => {
-  test("POST /api/facts/confirm з fact_ids, CSRF, повертає підтверджені", async () => {
-    const { api, fetchFn } = apiWith(() => reply(200, { facts: [{ ...FACT, confirmed: true }] }));
-    const confirmed = await api.confirm([7, 9]);
-    expect(confirmed.map((fact) => [fact.id, fact.confirmed])).toEqual([[7, true]]);
-    const [path, init] = fetchFn.mock.calls[0] ?? [];
-    expect([path, init?.method, init?.body]).toEqual(["/api/facts/confirm", "POST", JSON.stringify({ fact_ids: [7, 9] })]);
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
   test("422 — FactsValidationError із текстом сервера; 404 — FactNotFoundError", async () => {
     const invalid = apiWith(() => reply(422, errors("Не вибрано жодного факту.", [["fact_ids", "Не вибрано жодного факту."]]))).api;
     await expect(invalid.confirm([])).rejects.toMatchObject({ message: "Не вибрано жодного факту." });
@@ -106,14 +74,6 @@ describe("confirm", () => {
 });
 
 describe("create", () => {
-  test("POST /api/facts з видом і текстом, повертає створений факт із джерелом", async () => {
-    const { api, fetchFn } = apiWith(() => reply(201, { ...FACT, kind: "project", text: "Нове", confirmed: true, source: "manual", job_id: null }));
-    const fact = await api.create({ kind: "project", text: "Нове" });
-    expect([fact.id, fact.kind, fact.text, fact.confirmed, fact.source, fact.jobId]).toEqual([7, "project", "Нове", true, "manual", null]);
-    const [path, init] = fetchFn.mock.calls[0] ?? [];
-    expect([path, init?.method, init?.body]).toEqual(["/api/facts", "POST", JSON.stringify({ kind: "project", text: "Нове" })]);
-  });
-
   test("422 — FactsValidationError з текстами біля полів", async () => {
     const { api } = apiWith(() => reply(422, errors("Факт не може бути порожнім.", [["text", "Факт не може бути порожнім."]])));
     const error = await api.create({ kind: "skill", text: "" }).catch((caught: unknown) => caught);
@@ -142,14 +102,6 @@ describe("source і job_id у фактах", () => {
 });
 
 describe("update", () => {
-  test("PUT /api/facts/{id} з видом і текстом, повертає факт", async () => {
-    const { api, fetchFn } = apiWith(() => reply(200, { ...FACT, kind: "project", text: "Нове" }));
-    const fact = await api.update(7, { kind: "project", text: "Нове" });
-    expect([fact.id, fact.kind, fact.text, fact.confirmed]).toEqual([7, "project", "Нове", false]);
-    const [path, init] = fetchFn.mock.calls[0] ?? [];
-    expect([path, init?.method, init?.body]).toEqual(["/api/facts/7", "PUT", JSON.stringify({ kind: "project", text: "Нове" })]);
-  });
-
   test("422 — FactsValidationError з текстами біля полів", async () => {
     const { api } = apiWith(() => reply(422, errors("Факт не може бути порожнім.", [["text", "Факт не може бути порожнім."]])));
     const error = await api.update(7, { kind: "skill", text: "" }).catch((caught: unknown) => caught);
@@ -176,14 +128,6 @@ describe("update", () => {
 });
 
 describe("remove", () => {
-  test("DELETE /api/facts/{id}, 204", async () => {
-    const { api, fetchFn } = apiWith(() => reply(204));
-    await api.remove(7);
-    const [path, init] = fetchFn.mock.calls[0] ?? [];
-    expect([path, init?.method]).toEqual(["/api/facts/7", "DELETE"]);
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
   test("404 — FactNotFoundError; інший статус — FactsUnavailableError", async () => {
     await expect(apiWith(() => reply(404, {})).api.remove(7)).rejects.toBeInstanceOf(FactNotFoundError);
     await expect(apiWith(() => reply(500)).api.remove(7)).rejects.toBeInstanceOf(FactsUnavailableError);

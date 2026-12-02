@@ -18,7 +18,7 @@ uv run uvicorn --factory bootstrap.api:create_app --port 8797
 
 ```bash
 scripts/check.sh       # швидка перевірка змін відносно origin/main (≤ ~2 хв): lint, типи, лише змінені тести
-scripts/ci.sh          # увесь CI однією командою; `ci.sh app|web|infra` — одна частина (так її запускає GitHub Actions, три job паралельно)
+scripts/ci.sh          # увесь CI однією командою; `ci.sh app|web|infra|e2e` — одна частина (так її запускає GitHub Actions, чотири job паралельно)
 docker compose -f infra/compose.yaml up -d --build
 ```
 
@@ -53,6 +53,35 @@ Postgres для integration-тестів і сценаріїв Gherkin (`app/tes
 
 `JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose дорівнює `http://localhost:<JOBOFFER_WEB_PORT>`, тож `pdf_url` у відповідях MCP
 веде на порт веба цього стека. Адреси повернення Google (`infra/.env`) задай з тим самим портом.
+
+## Браузерні E2E (Playwright)
+
+`e2e/` — окремий npm-пакет (`@playwright/test`, TypeScript) із наскрізними сценаріями в Chromium: вхід, вакансії, профіль і локації,
+агент MCP (справжній OAuth через екран згоди), CV і PDF, джерела, відповіді на подачі. Тестує справжній стек
+`infra/compose.yaml` + `infra/compose.e2e.yaml` (проєкт `joboffer-e2e`): postgres, app (сам застосовує міграції), agent і web як
+образ із Caddy, не Vite. Назовні публікується лише web на `127.0.0.1:${JOBOFFER_WEB_PORT}` (типово 18174); postgres, app і agent
+портів на хост не мають, тож не конфліктують з робочим стеком (8797, 8798).
+
+```bash
+# Один раз (на сервері без root системні бібліотеки Chromium ставить власник: `npx playwright install-deps chromium`)
+cd e2e && npm ci && npx playwright install chromium
+# Стек і прогін; JOBOFFER_POSTGRES_PASSWORD — будь-який тестовий
+export JOBOFFER_POSTGRES_PASSWORD=e2e-test-only JOBOFFER_WEB_PORT=18174
+docker compose --env-file /dev/null -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml up -d --build --wait
+npx playwright test                     # з e2e/; один файл — `npx playwright test tests/login.spec.ts`
+docker compose --env-file /dev/null -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml down -v
+```
+
+У GitHub Actions це job `e2e` (`scripts/ci.sh e2e`: збірка образів, стек, тести, `down -v`).
+
+- Кожен тест створює власного користувача (`createUser` у `e2e/support/stack.ts`, команда оператора `bootstrap.create_user` у
+  контейнері app), тож файли йдуть паралельно й не залежать від порядку.
+- Агента MCP грає `McpAgent` (`e2e/support/mcp.ts`): реєстрація клієнта, PKCE, вхід на екрані згоди в браузері, виклики тулів
+  через `/mcp` того самого origin, що й веб. Публічний `/register` агента має ліміт 10 запитів за годину з клієнта і веде його в
+  памʼяті: після багатьох локальних прогонів поспіль `docker compose … restart agent` скидає лічильник.
+- Лист Gmail у стек нізвідки взяти без зовнішнього сервісу, тож сценарій відповідей вставляє його SQL-ом (`sql()` у `stack.ts`).
+- `infra/compose.e2e.yaml` перевизначає healthcheck app і agent на `CMD-SHELL`: Podman розбиває аргумент `python -c "import …; …"`
+  по `;`, і стек із `CMD` ніколи не стає healthy.
 
 ## Web-клієнт
 

@@ -39,34 +39,6 @@ const json = (status: number, body: unknown) =>
 const listing = (items: unknown[]) => json(200, { items });
 
 describe("список версій", () => {
-  test("GET /jobs/{id}/documents, відповідь розкладається в модель клієнта", async () => {
-    const { api, fetchFn } = apiWith(() => listing([ITEM]));
-
-    const documents = await api.list(7);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/jobs/7/documents");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(documents).toEqual([
-      {
-        id: 3,
-        jobId: 7,
-        kind: "cv",
-        version: 2,
-        createdAt: "2026-10-22T09:40:00Z",
-        fileName: "Alex_Example_CV.pdf",
-        pdfAvailable: true,
-        photoId: null,
-        lint: { passed: false, pages: 3, issues: [{ code: "pages", message: "3 сторінок, а можна до 2 — скороти." }], keywords: { covered: ["Python"], missing: ["Kafka", "Go"], percent: 33 } },
-      },
-    ]);
-  });
-
-  test("порядок сервера зберігається", async () => {
-    const { api } = apiWith(() => listing([{ ...ITEM, document_id: 5, kind: "cl", version: 1 }, ITEM]));
-
-    expect((await api.list(7)).map((item) => [item.id, item.kind])).toEqual([[5, "cl"], [3, "cv"]]);
-  });
-
   test("порожній список", async () => {
     const { api } = apiWith(() => listing([]));
 
@@ -83,12 +55,6 @@ describe("список версій", () => {
     const { api } = apiWith(() => listing([{ ...ITEM, lint: { ...LINT, keywords: null } }]));
 
     expect((await api.list(7))[0]?.lint?.keywords).toBeNull();
-  });
-
-  test("номер фото в шапці CV", async () => {
-    const { api } = apiWith(() => listing([{ ...ITEM, photo_id: 4 }, { ...ITEM, document_id: 2, photo_id: null }]));
-
-    expect((await api.list(7)).map((item) => item.photoId)).toEqual([4, null]);
   });
 
   test("PDF версії недоступний", async () => {
@@ -151,14 +117,5 @@ describe("список версій", () => {
     const { api } = apiWith(() => new Response("<html>", { status: 200 }));
 
     await expect(api.list(7)).rejects.toBeInstanceOf(DocumentsUnavailableError);
-  });
-});
-
-describe("адреса PDF", () => {
-  test("конкретна версія за номером документа, від бази API", () => {
-    const { api } = apiWith(() => json(200, {}));
-
-    expect(api.pdfUrl(3)).toBe("/api/documents/3/pdf");
-    expect(api.pdfUrl(12)).toBe("/api/documents/12/pdf");
   });
 });
