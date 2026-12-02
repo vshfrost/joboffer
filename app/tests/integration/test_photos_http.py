@@ -17,7 +17,7 @@ from domain.identity.ids import UserId
 from infrastructure.db.unit_of_work import unit_of_work_factory
 from infrastructure.http.auth import CSRF_HEADER
 from tests.integration.jobs_support import NOW
-from tests.integration.test_photos_repository import _cv_with_photo
+from tests.integration.photos_support import _cv_with_photo
 from tests.integration.test_profile_http import (
     PASSWORD,
     ClientFactory,

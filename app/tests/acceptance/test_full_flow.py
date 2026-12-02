@@ -1,7 +1,7 @@
 """Кроки для features/full_flow.feature: увесь шлях вакансії через справжні use cases.
 
 Вакансії, аналіз, документи й подачі — справжні `JobUseCases`, `AnalysisUseCases`, `DocumentUseCases`,
-`ApplicationUseCases` над одним in-memory сховищем; промпти — справжній каталог `prompts/`. Після кроку
+`ApplicationUseCases` над Postgres; промпти — справжній каталог `prompts/`. Після кроку
 «після кроку … наступний …» питаємо `get_scenario`. Агента грає тест: він сам викликає use cases замість
 браузера й моделі, тож заповнення форми в реальному браузері тут не перевіряється — лише те, чим володіє
 сервер (промпт подачі й `mark_applied`). Номер вакансії в сценаріях — 1, якщо крок не каже інакше.
@@ -47,19 +47,13 @@ from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from domain.jobs.job import NewJob
 from domain.jobs.linkedin import linkedin_job_url
-from domain.profile.profile import Profile
 from domain.shared.errors import DomainError
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.prompts.catalog import FilePrompts
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
-from tests.support.applications import InMemoryApplicationUnitOfWork
 from tests.support.clock import FakeClock
-from tests.support.documents import DocumentStore, InMemoryDocumentUnitOfWork
-from tests.support.facts import InMemoryFactUnitOfWork
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
 from tests.support.pdf import Shop
-from tests.support.profile import InMemoryProfileUnitOfWork
+from tests.support.users import create_user
 
 scenarios("features/full_flow.feature")
 
@@ -106,46 +100,23 @@ def words(text: str) -> list[str]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.facts_store = FactStore.empty()
-        self.docs_store = DocumentStore.empty()
-        self.profiles: dict[UserId, Profile] = {}
-        self.inputs_changed: dict[Any, Any] = {}
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store,
-                self.facts_store,
-                self.profiles,
-                self.inputs_changed,
-            ),
-            clock,
-            ids,
-            PROMPTS,
-        )
+        self.uow_factory = uow_factory
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, PROMPTS)
         self.documents = DocumentUseCases(
-            lambda: InMemoryDocumentUnitOfWork(
-                self.jobs_store, self.docs_store, self.facts_store, self.profiles
-            ),
-            clock,
-            ids,
-            PROMPTS,
-            Shop().output(),
+            uow_factory, clock, ids, PROMPTS, Shop().output()
         )
-        self.applications = ApplicationUseCases(
-            lambda: InMemoryApplicationUnitOfWork(self.jobs_store, self.docs_store),
-            clock,
-        )
-        self.profile = ProfileUseCases(
-            lambda: InMemoryProfileUnitOfWork(self.profiles, {}, {}), clock
-        )
+        self.applications = ApplicationUseCases(uow_factory, clock)
+        self.profile = ProfileUseCases(uow_factory, clock)
         self.scenarios = ScenarioUseCases(self.jobs, self.analysis, PROMPTS)
         self.actors: dict[str, Actor] = {}
         self.current = ""
@@ -154,8 +125,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -199,7 +172,7 @@ class World:
 
     def seed_fact(self, text: str) -> None:
         async def add() -> None:
-            async with InMemoryFactUnitOfWork(self.facts_store) as uow:
+            async with self.uow_factory() as uow:
                 added = await uow.facts.add(
                     self.actor.user_id,
                     FactId(self.ids.new()),
@@ -217,7 +190,7 @@ class World:
         """Вакансія з листа-алерту LinkedIn без тексту: її створить B10, тут — передумова."""
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.jobs_store) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     self.actor.user_id,
                     JobId(self.ids.new()),
@@ -265,8 +238,13 @@ def letter_data() -> CoverLetterData:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, час, передумови -----------------------------------------------------------------
