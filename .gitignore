@@ -19,5 +19,7 @@ htmlcov/
 node_modules/
 dist/
 web/coverage/
+e2e/test-results/
+e2e/playwright-report/
 
 .claude/

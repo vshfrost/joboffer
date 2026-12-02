@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # CI-прогін. Той самий скрипт запускається локально і в GitHub Actions.
-#   scripts/ci.sh            → усе по черзі (app, web, infra)
-#   scripts/ci.sh app|web|infra → одна частина; у GitHub Actions кожна йде окремим паралельним job
-# Секретів не потребує; потрібні uv (для app) і Docker (для web та infra).
+#   scripts/ci.sh            → усе по черзі (app, web, infra, e2e)
+#   scripts/ci.sh app|web|infra|e2e → одна частина; у GitHub Actions кожна йде окремим паралельним job
+# Секретів не потребує; потрібні uv (для app), Docker (для web, infra та e2e) і Node ≥ 22 (для e2e).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -217,44 +217,38 @@ docker run --rm -v "$repo/infra/web/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.1
   caddy validate --config /etc/caddy/Caddyfile
 
 step "infra: образи app і web збираються"
+# Вміст образів (статика бренду, PDF, промпти) перевіряє job e2e: справжній стек у браузері.
 docker build -q -f infra/docker/app.Dockerfile -t joboffer-app:ci .
 docker build -q -f infra/docker/web.Dockerfile -t joboffer-web:ci .
+}
 
-step "infra: образ web містить статичні файли бренду (web/public → /srv/app/brand)"
-# Без них Caddy віддає index.html замість логотипа й фавіконів (SPA-фолбек).
-for f in logo.svg favicon.svg favicon.ico; do
-  docker run --rm --entrypoint ls joboffer-web:ci "/srv/app/brand/$f" >/dev/null 2>&1 || {
-    echo "в образі web нема /srv/app/brand/$f (web/public не потрапив у збірку)" >&2
-    exit 1
-  }
-done
+e2e() {
+cd "$repo"
 
-step "infra: образ web містить логотипи агентів (web/public/agents → /srv/app/agents)"
-for f in claude.svg claudecode.svg openai.svg codex.svg README.md; do
-  docker run --rm --entrypoint ls joboffer-web:ci "/srv/app/agents/$f" >/dev/null 2>&1 || {
-    echo "в образі web нема /srv/app/agents/$f (web/public/agents не потрапив у збірку)" >&2
-    exit 1
-  }
-done
+step "e2e: залежності (строго за e2e/package-lock.json) і Chromium"
+(cd e2e && npm ci --no-audit --no-fund && npx playwright install chromium && npm run typecheck)
 
-step "infra: образ app рендерить PDF (pango, шрифти, шаблони)"
-# Справжній рендер у фінальному образі: без системних бібліотек WeasyPrint падає на імпорті.
-docker run --rm --entrypoint python joboffer-app:ci -c \
-  "from pathlib import Path; from weasyprint import HTML; pdf = HTML(string='<p>ok</p>').write_pdf(); assert pdf.startswith(b'%PDF'); assert Path('/app/templates/pdf/cv.html').is_file(); assert Path('/data/documents').is_dir()"
+step "e2e: стек compose (postgres, app, agent, web) — міграції застосовує контейнер app"
+# Лише тестові значення, не секрет. Стек на власному імені проєкту й порту: назовні лише web на 127.0.0.1.
+export JOBOFFER_POSTGRES_PASSWORD="e2e-test-only"
+export JOBOFFER_WEB_PORT="${JOBOFFER_WEB_PORT:-18174}"
+# --env-file /dev/null: результат не залежить від локального infra/.env.
+e2e_compose=(docker compose --env-file /dev/null -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml)
+trap 'status=$?; [ "$status" -eq 0 ] || "${e2e_compose[@]}" logs --tail=60 >&2; "${e2e_compose[@]}" down -v >/dev/null 2>&1; exit "$status"' EXIT
+"${e2e_compose[@]}" build
+"${e2e_compose[@]}" up -d --wait
 
-step "infra: образ app містить промпти (composition root читає їх на старті)"
-# Адреса БД — заглушка: engine лінивий, з'єднання не відкривається.
-docker run --rm -e JOBOFFER_DATABASE_URL=postgresql+psycopg://ci:ci@localhost:5432/ci \
-  --entrypoint python joboffer-app:ci -c \
-  "from bootstrap.container import build_container; from bootstrap.settings import Settings; build_container(Settings())"
+step "e2e: сценарії користувача в Chromium (Playwright)"
+(cd e2e && npx playwright test)
 }
 
 case "${1:-all}" in
   app) app ;;
   web) web ;;
   infra) infra ;;
-  all) app; web; infra ;;
-  *) echo "використання: scripts/ci.sh [app|web|infra]" >&2; exit 2 ;;
+  e2e) e2e ;;
+  all) app; web; infra; e2e ;;
+  *) echo "використання: scripts/ci.sh [app|web|infra|e2e]" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m✔ CI пройдено (%s)\033[0m\n' "${1:-all}"
