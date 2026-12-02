@@ -1,4 +1,4 @@
-"""Кроки для features/applications_*.feature: use cases подач і вакансій + in-memory адаптери.
+"""Кроки для features/applications_*.feature: use cases подач і вакансій + Postgres.
 
 Значення в кроках — у лапках. Користувачі — «Богдан» і «Наталя» (два актори спільного світу подач).
 Номер вакансії — `job_id` користувача, лічильник на користувача. Дії записують помилку домену
@@ -20,9 +20,13 @@ from pytest_bdd import when as bdd_when
 from application.contracts.actor import Actor
 from application.contracts.applications import ApplicationData
 from application.contracts.jobs import JobSearchInput, JobSummaryData
+from domain.documents.ids import DocumentId
+from domain.documents.lint import KeywordCoverage, LintReport
 from domain.shared.errors import DomainError, InvalidFields, InvalidValue
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.applications import ApplicationWorld
 from tests.support.clock import FakeClock
+from tests.support.downloads import CV
 from tests.support.ids import SequentialIds
 
 scenarios(
@@ -65,9 +69,13 @@ def action(pattern: str) -> Callable[[Step], Step]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
-        self.core = ApplicationWorld(portal, clock, ids)
+        self.core = ApplicationWorld(portal, clock, ids, uow_factory)
         self.actors = {"Богдан": self.core.alice, "Наталя": self.core.bob}
         self.actor: Actor = self.core.alice
         self.error: DomainError | None = None
@@ -122,8 +130,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def shown(text: str) -> list[str]:
@@ -182,6 +195,39 @@ def application_in_status(world: World, job: str, status: str) -> None:
     if status != "applied":
         world.core.move(world.actor, int(job), status)
     world.reset_outcome()
+
+
+@bdd_given(
+    rx(
+        r"^у вакансії (?P<job>\d+) є CV: знайдено ключових слів (?P<found>\d+), не знайдено (?P<missing>\d+)$"
+    )
+)
+def cv_saved(world: World, job: str, found: str, missing: str) -> None:
+    """CV вакансії кладеться напряму: подача бере з нього версію, а зберігає документи інший use case."""
+    core = world.core
+    lint = LintReport(
+        pages=1,
+        keywords=KeywordCoverage(
+            tuple(f"знайдено {n}" for n in range(int(found))),
+            tuple(f"не знайдено {n}" for n in range(int(missing))),
+        ),
+    )
+
+    async def seed() -> None:
+        async with core.uow_factory() as uow:
+            found_job = await uow.jobs.get(world.actor.user_id, int(job))
+            assert found_job is not None
+            await uow.documents.add(
+                world.actor.user_id,
+                DocumentId(core.ids.new()),
+                found_job.id,
+                CV,
+                core.clock.now(),
+                lint=lint,
+            )
+            await uow.commit()
+
+    core.portal.call(seed)
 
 
 # --- подача: позначити, рухати -----------------------------------------------------------
@@ -299,6 +345,28 @@ def application_is(
 ) -> None:
     assert world.error is None, world.error
     check_application(world, job, status, channel, day, ats, domains, emails)
+
+
+@bdd_then(
+    rx(
+        r'^подача на вакансію (?P<job>\d+) має версію CV (?P<number>\d+) від "(?P<day>[^"]*)" з покриттям (?P<percent>\d+)$'
+    )
+)
+def application_cv(world: World, job: str, number: str, day: str, percent: str) -> None:
+    assert world.error is None, world.error
+    cv = world.present(int(job)).cv
+    assert cv is not None, "версії CV нема"
+    assert (cv.number, cv.saved_on.isoformat(), cv.coverage_percent) == (
+        int(number),
+        day,
+        int(percent),
+    )
+
+
+@bdd_then(rx(r"^подача на вакансію (?P<job>\d+) без версії CV$"))
+def application_without_cv(world: World, job: str) -> None:
+    assert world.error is None, world.error
+    assert world.present(int(job)).cv is None
 
 
 @bdd_then(rx(r"^подача на вакансію (?P<job>\d+) лишилась:" + APPLICATION_FIELDS))

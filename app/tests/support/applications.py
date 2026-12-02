@@ -1,4 +1,4 @@
-"""Світ для core-тестів подач: вакансії й подачі над одним in-memory сховищем."""
+"""Світ для сценаріїв подач: вакансії й подачі в Postgres."""
 
 from datetime import UTC, datetime
 
@@ -10,10 +10,12 @@ from application.contracts.applications import ApplicationData, ApplicationInput
 from application.contracts.jobs import JobData, JobInput, JobSearchInput
 from application.jobs.use_cases import JobUseCases
 from domain.identity.ids import UserId
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.documents import DocumentStore, InMemoryDocuments
 from tests.support.ids import SequentialIds
 from tests.support.jobs import InMemoryJobUnitOfWork, Store
+from tests.support.users import create_user
 
 # 23:30 UTC 1 березня — у Мадриді вже 2 березня 00:30: «сьогодні» там і в UTC різні дні.
 MADRID_AFTER_MIDNIGHT = datetime(2026, 3, 1, 23, 30, tzinfo=UTC)
@@ -36,22 +38,26 @@ class InMemoryApplicationUnitOfWork(InMemoryJobUnitOfWork):
 
 class ApplicationWorld:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = Store.empty()
-        self.alice = self._actor()
-        self.bob = self._actor()
-        self.jobs = JobUseCases(lambda: InMemoryJobUnitOfWork(self.store), clock, ids)
-        self.applications = ApplicationUseCases(
-            lambda: InMemoryApplicationUnitOfWork(self.store), clock
-        )
+        self.uow_factory = uow_factory
+        self.alice = self._actor("Богдан")
+        self.bob = self._actor("Наталя")
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.applications = ApplicationUseCases(uow_factory, clock)
 
-    def _actor(self) -> Actor:
+    def _actor(self, name: str) -> Actor:
+        user_id = UserId(self.ids.new())
+        create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
         return Actor(
-            user_id=UserId(self.ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
