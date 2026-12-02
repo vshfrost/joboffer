@@ -54,11 +54,5 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Chromium із системними бібліотеками (на раннері є sudo); решту (залежності npm, стек, тести) робить крок нижче.
-      - name: Chromium system libraries
-        working-directory: e2e
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
       - name: CI e2e
         run: scripts/ci.sh e2e

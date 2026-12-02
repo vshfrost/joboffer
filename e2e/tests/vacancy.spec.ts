@@ -1,7 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { createUser } from "../support/stack";
 import { signIn } from "../support/ui";
+
+// Форма пошуку перемонтовується після оновлення URL (key={filters.query}) і скидає чернетку,
+// тож наступне введення можна робити лише після відповіді списку на цей запит.
+async function searchFor(page: Page, query: string) {
+  await page.getByRole("searchbox").fill(query);
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/jobs?") && new URL(r.url()).searchParams.get("query") === query),
+    page.getByRole("button", { name: "Знайти" }).click(),
+  ]);
+}
 
 const TEXT = "Шукаємо Senior Python-розробника на віддалену роботу. Потрібні Python, FastAPI і PostgreSQL.";
 
@@ -32,11 +42,9 @@ test("вакансія: додаєш у формі, бачиш у списку, 
   await expect(row).toBeVisible();
   await expect(page.getByText("Показано 1 вакансію")).toBeVisible();
 
-  await page.getByRole("searchbox").fill("Ріфт");
-  await page.getByRole("button", { name: "Знайти" }).click();
+  await searchFor(page, "Ріфт");
   await expect(row).toBeVisible();
-  await page.getByRole("searchbox").fill("немає-такої-вакансії");
-  await page.getByRole("button", { name: "Знайти" }).click();
+  await searchFor(page, "немає-такої-вакансії");
   await expect(row).toBeHidden();
 
   await page.getByRole("searchbox").fill("");
