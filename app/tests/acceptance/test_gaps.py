@@ -1,7 +1,7 @@
 """Кроки для features/gaps_answer.feature: відповіді на прогалини аналізу через реальні use cases.
 
-Аналіз, вакансії й факти — справжні `AnalysisUseCases`, `JobUseCases`, `FactUseCases` з in-memory
-адаптерами через портал. Прогалини додаються в чернетку і зберігаються кроком «я аналізую
+Аналіз, вакансії й факти — справжні `AnalysisUseCases`, `JobUseCases`, `FactUseCases` на
+Postgres через портал. Прогалини додаються в чернетку і зберігаються кроком «я аналізую
 вакансію N»; номер факту — `fact_number`, лічильник на користувача.
 """
 
@@ -34,12 +34,10 @@ from application.jobs.use_cases import JobUseCases
 from application.ports.prompts import PromptKey
 from domain.identity.ids import UserId
 from domain.shared.errors import DomainError, InvalidValue
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.facts import InMemoryFactUnitOfWork
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
+from tests.support.users import create_user
 
 scenarios("features/gaps_answer.feature")
 
@@ -95,29 +93,19 @@ def action(pattern: str) -> Callable[[Step], Step]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.facts_store = FactStore.empty()
-        self.profiles: dict[Any, Any] = {}
-        self.inputs_changed: dict[Any, Any] = {}
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.facts = FactUseCases(
-            lambda: InMemoryFactUnitOfWork(self.facts_store), clock, ids
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store, self.facts_store, self.profiles, self.inputs_changed
-            ),
-            clock,
-            ids,
-            FakePrompts(),
-        )
+        self.uow_factory = uow_factory
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.facts = FactUseCases(uow_factory, clock, ids)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, FakePrompts())
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.draft_gaps: list[GapInput] = []
@@ -125,8 +113,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -168,8 +158,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, час, передумови ------------------------------------------------------------------
@@ -213,6 +208,11 @@ def add_fact(world: World, kind: str, text: str) -> None:
     world.attempt(
         lambda: world.facts.save_facts(world.actor, [FactInput(kind=kind, text=text)])
     )
+
+
+@action(r"^я (?:видаляю|видалив) факт (?P<number>\d+)$")
+def delete_fact(world: World, number: str) -> None:
+    world.attempt(lambda: world.facts.delete_fact(world.actor, int(number)))
 
 
 # --- відповідь на прогалину ------------------------------------------------------------------
@@ -349,6 +349,16 @@ def analysis_stale(world: World, number: str, moment: str) -> None:
 def brief_single_answer(world: World, job: str, gap: str) -> None:
     answers = world.brief(int(job)).gap_answers
     assert [item.gap for item in answers] == [gap]
+
+
+@bdd_then(
+    rx(
+        r'^у брифі аналізу вакансії (?P<job>\d+) відповіді на прогалини йдуть так: "(?P<gaps>[^"]*)"$'
+    )
+)
+def brief_answer_order(world: World, job: str, gaps: str) -> None:
+    answers = world.brief(int(job)).gap_answers
+    assert [item.gap for item in answers] == gaps.split(";")
 
 
 @bdd_then(
