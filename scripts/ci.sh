@@ -226,7 +226,8 @@ e2e() {
 cd "$repo"
 
 step "e2e: залежності (строго за e2e/package-lock.json) і Chromium"
-(cd e2e && npm ci --no-audit --no-fund && npx playwright install chromium && npm run typecheck)
+# CI=true ставить GitHub Actions: там є sudo, тож додаємо системні бібліотеки Chromium. Без CI (локально, homeserver) — лише браузер, без root.
+(cd e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium && npm run typecheck)
 
 step "e2e: стек compose (postgres, app, agent, web) — міграції застосовує контейнер app"
 # Лише тестові значення, не секрет. Стек на власному імені проєкту й порту: назовні лише web на 127.0.0.1.

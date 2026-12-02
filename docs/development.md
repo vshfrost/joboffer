@@ -71,7 +71,8 @@ npx playwright test                     # з e2e/; один файл — `npx pl
 docker compose --env-file /dev/null -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml down -v
 ```
 
-У GitHub Actions це job `e2e` (`scripts/ci.sh e2e`: збірка образів, стек, тести, `down -v`).
+У GitHub Actions це job `e2e` (`scripts/ci.sh e2e`: залежності й Chromium, збірка образів, стек, тести, `down -v`). Із `CI` у середовищі
+скрипт ставить Chromium разом із системними бібліотеками (`--with-deps`, потрібен sudo), без `CI` — лише браузер.
 
 - Кожен тест створює власного користувача (`createUser` у `e2e/support/stack.ts`, команда оператора `bootstrap.create_user` у
   контейнері app), тож файли йдуть паралельно й не залежать від порядку.
