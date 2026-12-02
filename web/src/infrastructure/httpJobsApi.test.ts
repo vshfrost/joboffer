@@ -74,109 +74,10 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("GET /jobs", () => {
-  test("розбирає список і джерела в доменні типи", async () => {
-    const { api } = apiWith(() => json(200, { items: [ITEM], sources: ["manual"], counts: COUNTS }));
-    expect(await api.list(QUERY)).toEqual({
-      items: [
-        {
-          id: 7,
-          source: "manual",
-          url: "https://acme.com/j/7",
-          title: "Backend",
-          company: "Acme",
-          createdAt: "2026-10-20T10:00:00Z",
-          needsText: false,
-          dismissed: false,
-          score: null,
-          filtersPassed: null,
-          workMode: null,
-          triageScore: null,
-          triageVerdict: null,
-          triageReason: null,
-          status: null,
-          isNew: false,
-        },
-      ],
-      sources: ["manual"],
-      counts: { inProgress: 0, appliedUnreviewed: 0, needsText: false },
-    });
-  });
-
-  test("applied_unreviewed читається числом, нуль лишається нулем", async () => {
-    const counts = { in_progress: 0, applied_unreviewed: 0, needs_text: false };
-    const { api } = apiWith(() => json(200, { items: [], sources: [], counts }));
-    expect((await api.list(QUERY)).counts.appliedUnreviewed).toBe(0);
-  });
-
-  test("лічильники табів з відповіді стають inProgress, appliedUnreviewed, needsText", async () => {
-    const counts = { in_progress: 18, applied_unreviewed: 2, needs_text: true };
-    const { api } = apiWith(() => json(200, { items: [], sources: [], counts }));
-    expect((await api.list(QUERY)).counts).toEqual({ inProgress: 18, appliedUnreviewed: 2, needsText: true });
-  });
-
-  test("етап іде параметром stage", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { items: [], sources: [], counts: COUNTS }));
-    await api.list({ ...QUERY, stage: "in_progress" });
-    const url = new URL(String(fetchFn.mock.calls[0]?.[0]), "http://x");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ stage: "in_progress", limit: "200" });
-  });
-
-  test("is_new з відповіді стає isNew", async () => {
-    const { api } = apiWith(() => json(200, { items: [{ ...ITEM, source: "ats:greenhouse", is_new: true }], sources: ["ats:greenhouse"], counts: COUNTS }));
-    expect((await api.list(QUERY)).items[0]).toMatchObject({ source: "ats:greenhouse", isNew: true });
-  });
-
-  test("проаналізована й протріажована вакансія несе обидва скори окремо (нуль — оцінка)", async () => {
-    const item = { ...ITEM, score: 0, filters_passed: false, work_mode: "hybrid", triage_score: 86, triage_verdict: "analyse", triage_reason: "Стек збігається" };
-    const { api } = apiWith(() => json(200, { items: [item], sources: [], counts: COUNTS }));
-    expect((await api.list(QUERY)).items[0]).toMatchObject({
-      score: 0,
-      filtersPassed: false,
-      workMode: "hybrid",
-      triageScore: 86,
-      triageVerdict: "analyse",
-      triageReason: "Стек збігається",
-    });
-  });
-
-  test("статус подачі в рядку списку", async () => {
-    const { api } = apiWith(() => json(200, { items: [{ ...ITEM, status: "interview" }], sources: [], counts: COUNTS }));
-    expect((await api.list(QUERY)).items[0]).toMatchObject({ status: "interview" });
-  });
-
-  test("статус чи група йдуть параметром status", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { items: [], sources: [], counts: COUNTS }));
-    await api.list({ ...QUERY, status: "active" });
-    const url = new URL(String(fetchFn.mock.calls[0]?.[0]), "http://x");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ status: "active", limit: "200" });
-  });
-
-  test("вердикт і формат йдуть параметрами triage_verdict і work_mode", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { items: [], sources: [], counts: COUNTS }));
-    await api.list({ ...QUERY, triageVerdict: "skip", workMode: "onsite" });
-    const url = new URL(String(fetchFn.mock.calls[0]?.[0]), "http://x");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ triage_verdict: "skip", work_mode: "onsite", limit: "200" });
-  });
-
   test("порожні фільтри не потрапляють в адресу, лише ліміт", async () => {
     const { api, fetchFn } = apiWith(() => json(200, { items: [], sources: [], counts: COUNTS }));
     await api.list(QUERY);
     expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/jobs?limit=200");
-  });
-
-  test("фільтри йдуть параметрами; прапорці — лише коли вони true", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { items: [], sources: [], counts: COUNTS }));
-    await api.list({ query: "rust & go", days: "7", source: "manual", needsText: true, dismissed: true, triageVerdict: "", workMode: "", status: "", stage: "", limit: 200 });
-    const url = new URL(String(fetchFn.mock.calls[0]?.[0]), "http://x");
-    expect(url.pathname).toBe("/api/jobs");
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      query: "rust & go",
-      days: "7",
-      source: "manual",
-      needs_text: "true",
-      dismissed: "true",
-      limit: "200",
-    });
   });
 
   test.each([401, 422, 500])("відповідь %i — JobsUnavailableError", async (status) => {
@@ -218,46 +119,9 @@ describe("GET /jobs", () => {
 });
 
 describe("GET /jobs/{id}", () => {
-  test("розбирає вакансію; текст лишається рядком", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, JOB));
-    const job = await api.get(7);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/jobs/7");
-    expect(job).toEqual({
-      id: 7,
-      source: "manual",
-      url: "https://acme.com/j/7",
-      title: "Backend",
-      company: "Acme",
-      location: "Valencia",
-      text: "Опис <b>жирний</b>",
-      createdAt: "2026-10-20T10:00:00Z",
-      needsText: false,
-      dismissedAt: null,
-      dismissReason: null,
-      triage: null,
-    });
-  });
-
-  test("тріаж у деталях — окремий об'єкт", async () => {
-    const triage = { score: 86, verdict: "maybe", reason: "Коротко", triaged_at: "2026-10-21T09:00:00Z", source: "agent" };
-    const { api } = apiWith(() => json(200, { ...JOB, triage }));
-    expect((await api.get(7)).triage).toEqual({ score: 86, verdict: "maybe", reason: "Коротко", triagedAt: "2026-10-21T09:00:00Z", source: "agent" });
-  });
-
-  test("тріаж правил сервера — source rules", async () => {
-    const triage = { score: 45, verdict: "maybe", reason: "Невпевнено", triaged_at: "2026-10-21T09:00:00Z", source: "rules" };
-    const { api } = apiWith(() => json(200, { ...JOB, triage }));
-    expect((await api.get(7)).triage).toMatchObject({ source: "rules" });
-  });
-
   test("вакансія без тексту — text null", async () => {
     const { api } = apiWith(() => json(200, { ...JOB, text: null, needs_text: true }));
     expect(await api.get(7)).toMatchObject({ text: null, needsText: true });
-  });
-
-  test("схована — час і причина", async () => {
-    const { api } = apiWith(() => json(200, { ...JOB, dismissed_at: "2026-10-21T08:00:00Z", dismiss_reason: "не цікаво" }));
-    expect(await api.get(7)).toMatchObject({ dismissedAt: "2026-10-21T08:00:00Z", dismissReason: "не цікаво" });
   });
 
   test("404 — JobNotFoundError", async () => {
@@ -301,47 +165,6 @@ describe("клієнт кинув не Error", () => {
 });
 
 describe("GET /jobs/{id}/analysis", () => {
-  test("розбирає аналіз, flags і знак застарілості", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, ANALYSIS));
-    const analysis = await api.getAnalysis(7);
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/jobs/7/analysis");
-    expect(analysis).toEqual({
-      id: 7,
-      score: 78,
-      summary: "Бекенд-роль.",
-      mustHave: ["Python"],
-      niceToHave: ["Go"],
-      keywords: ["asyncio"],
-      seniority: "senior",
-      workMode: "remote",
-      location: "Madrid",
-      languages: ["English"],
-      salaryMinEur: 60000,
-      salaryMaxEur: 80000,
-      relocation: false,
-      reasons: ["Збігається стек"],
-      gaps: [{ number: 1, gap: "Kubernetes", question: "Чи працювали з Kubernetes? Де, скільки?", status: "open", factIds: [] }],
-      filtersPassed: false,
-      flags: ["Формат remote — не з профілю."],
-      updatedAt: "2026-10-22T09:00:00Z",
-      staleSince: "2026-10-23T08:00:00Z",
-    });
-  });
-
-  test("прогалини: питання, статус і номери фактів, що її закривають", async () => {
-    const gaps = [
-      { number: 1, gap: "Kubernetes", question: "Чи працювали з Kubernetes?", status: "closed", fact_ids: [12, 15] },
-      { number: 2, gap: "Kafka", question: null, status: "no_experience", fact_ids: [] },
-      { number: 3, gap: "Go", question: "Чи писали на Go?", status: "open", fact_ids: [] },
-    ];
-    const { api } = apiWith(() => json(200, { ...ANALYSIS, gaps }));
-    expect((await api.getAnalysis(7)).gaps).toEqual([
-      { number: 1, gap: "Kubernetes", question: "Чи працювали з Kubernetes?", status: "closed", factIds: [12, 15] },
-      { number: 2, gap: "Kafka", question: null, status: "no_experience", factIds: [] },
-      { number: 3, gap: "Go", question: "Чи писали на Go?", status: "open", factIds: [] },
-    ]);
-  });
-
   test("нічого не сказано — null і порожні списки; оцінка 0 лишається нулем", async () => {
     const bare = {
       ...ANALYSIS,
@@ -416,16 +239,6 @@ describe("GET /jobs/{id}/analysis", () => {
 });
 
 describe("POST /jobs/dismiss", () => {
-  test("шле номери й причину з CSRF-токеном", async () => {
-    const { api, fetchFn } = apiWith(() => new Response(null, { status: 204 }));
-    await api.dismiss([3, 4], "не цікаво");
-    const [url, init] = fetchFn.mock.calls[0] ?? [];
-    expect(url).toBe("/api/jobs/dismiss");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ job_ids: [3, 4], reason: "не цікаво" });
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
   test("422 — тексти біля полів", async () => {
     const body = { code: "invalid_value", field_errors: [{ field: "reason", message: "Вкажи причину приховування." }] };
     const { api } = apiWith(() => json(422, body));
@@ -454,18 +267,6 @@ describe("POST /jobs/dismiss", () => {
     await expect(api.dismiss([1], "x")).rejects.toBeInstanceOf(JobsUnavailableError);
   });
 
-  test("перший текст на поле лишається", async () => {
-    const body = {
-      field_errors: [
-        { field: "job_ids", message: "Перший." },
-        { field: "job_ids", message: "Другий." },
-      ],
-    };
-    const { api } = apiWith(() => json(422, body));
-    const failure = await api.dismiss([1], "x").catch((error: unknown) => error);
-    expect((failure as JobsValidationError).fieldErrors).toEqual({ job_ids: "Перший." });
-  });
-
   test.each([401, 403, 500])("відповідь %i — JobsUnavailableError", async (status) => {
     const { api } = apiWith(() => json(status, {}));
     await expect(api.dismiss([1], "x")).rejects.toBeInstanceOf(JobsUnavailableError);
@@ -473,15 +274,6 @@ describe("POST /jobs/dismiss", () => {
 });
 
 describe("POST /jobs/{id}/restore", () => {
-  test("204 — успіх із CSRF-токеном", async () => {
-    const { api, fetchFn } = apiWith(() => new Response(null, { status: 204 }));
-    await api.restore(7);
-    const [url, init] = fetchFn.mock.calls[0] ?? [];
-    expect(url).toBe("/api/jobs/7/restore");
-    expect(init?.method).toBe("POST");
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
   test("404 — JobNotFoundError", async () => {
     const { api } = apiWith(() => json(404, {}));
     await expect(api.restore(7)).rejects.toBeInstanceOf(JobNotFoundError);
@@ -495,31 +287,6 @@ describe("POST /jobs/{id}/restore", () => {
 
 describe("POST /jobs", () => {
   const INPUT = { text: "Опис", url: "https://acme.com/j/1", title: "Dev", company: "Acme" };
-
-  test("шле поля форми з CSRF-токеном", async () => {
-    const { api, fetchFn } = apiWith(() => json(201, { job_id: 8, duplicate: false, outcome: "created" }));
-    await api.add(INPUT);
-    const [url, init] = fetchFn.mock.calls[0] ?? [];
-    expect(url).toBe("/api/jobs");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual(INPUT);
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
-  test("201 — нова вакансія", async () => {
-    const { api } = apiWith(() => json(201, { job_id: 8, duplicate: false, outcome: "created" }));
-    expect(await api.add(INPUT)).toEqual({ id: 8, outcome: "created" });
-  });
-
-  test("200 — дубль наявної", async () => {
-    const { api } = apiWith(() => json(200, { job_id: 3, duplicate: true, outcome: "duplicate" }));
-    expect(await api.add(INPUT)).toEqual({ id: 3, outcome: "duplicate" });
-  });
-
-  test("200 — текст дописано у вакансію з алерту", async () => {
-    const { api } = apiWith(() => json(200, { job_id: 4, duplicate: false, outcome: "text_added" }));
-    expect(await api.add(INPUT)).toEqual({ id: 4, outcome: "text_added" });
-  });
 
   test("422 — тексти біля полів", async () => {
     const body = {

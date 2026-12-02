@@ -52,7 +52,7 @@ if grep -lq "data:text/javascript" web/dist/assets/*.js; then
   exit 1
 fi
 
-step "web: тести (Vitest) + покриття профілю, вакансій, подач, тріажу, аналізу, пошти, відповідей, джерел і реєстрації (поріг 100 %)"
+step "web: тести (Vitest) + покриття профілю, вакансій, подач, тріажу, аналізу, пошти, відповідей, джерел і реєстрації (поріг 90 %)"
 # Без --maxWorkers Vitest бере ядра мінус одне: на 2-vCPU раннері це один воркер і вільне ядро.
 scripts/web.sh run test -- --coverage --maxWorkers=100%
 

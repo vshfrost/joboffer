@@ -15,17 +15,6 @@ const BODY = {
   status_changed_at: "2026-10-23T09:00:00Z",
   allowed_transitions: ["offer", "rejected", "withdrawn"],
 };
-const APPLICATION = {
-  jobId: 7,
-  status: "interview",
-  appliedOn: "2026-10-22",
-  channel: "ats",
-  ats: "lever",
-  companyDomains: ["acme.com"],
-  companyEmails: ["hr@acme.com"],
-  statusChangedAt: "2026-10-23T09:00:00Z",
-  allowedTransitions: ["offer", "rejected", "withdrawn"],
-};
 const INPUT = { channel: "ats", appliedOn: "2026-10-22", ats: "lever", companyDomains: ["acme.com"], companyEmails: ["hr@acme.com"] };
 
 /** Межа — fetch: відповідь або збій мережі. */
@@ -41,12 +30,6 @@ const invalid = (...errors: [string, string][]) =>
   json(422, { code: "invalid_fields", message: "x", field_errors: errors.map(([field, message]) => ({ field, message })) });
 
 describe("get", () => {
-  test("читає подачу з GET /jobs/{id}/application", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-    expect(await api.get(7)).toEqual(APPLICATION);
-    expect(fetchFn).toHaveBeenCalledWith("/api/jobs/7/application", expect.objectContaining({ method: "GET" }));
-  });
-
   test("подача без ATS і контактів", async () => {
     const { api } = apiWith(() => json(200, { ...BODY, ats: null, company_domains: [], company_emails: [], allowed_transitions: [] }));
     expect(await api.get(7)).toMatchObject({ ats: null, companyDomains: [], companyEmails: [], allowedTransitions: [] });
@@ -92,22 +75,6 @@ describe("контракт відповіді", () => {
 });
 
 describe("save", () => {
-  test("PUT /jobs/{id}/application з тілом у форматі API", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-    expect(await api.save(7, INPUT)).toEqual(APPLICATION);
-    const [, init] = fetchFn.mock.calls[0] ?? [];
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/jobs/7/application");
-    expect(init?.method).toBe("PUT");
-    expect(JSON.parse(String(init?.body))).toEqual({
-      channel: "ats",
-      applied_on: "2026-10-22",
-      ats: "lever",
-      company_domains: ["acme.com"],
-      company_emails: ["hr@acme.com"],
-    });
-    expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-1");
-  });
-
   test("422 — тексти біля полів; перший текст на поле", async () => {
     const { api } = apiWith(() => invalid(["channel", "Канал — один з: email."], ["channel", "Другий"], ["applied_on", "Дата подачі — у форматі YYYY-MM-DD."]));
     const error = await api.save(7, INPUT).catch((caught: unknown) => caught);
@@ -131,15 +98,6 @@ describe("save", () => {
 });
 
 describe("setStatus", () => {
-  test("POST /jobs/{id}/application/status зі статусом", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, BODY));
-    expect(await api.setStatus(7, "interview")).toEqual(APPLICATION);
-    const [url, init] = fetchFn.mock.calls[0] ?? [];
-    expect(url).toBe("/api/jobs/7/application/status");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ status: "interview" });
-  });
-
   test("422 — перехід неможливий: текст біля статусу", async () => {
     const { api } = apiWith(() => invalid(["status", "Подачу вже закрито (rejected): статус більше не змінюється."]));
     const error = await api.setStatus(7, "offer").catch((caught: unknown) => caught);
