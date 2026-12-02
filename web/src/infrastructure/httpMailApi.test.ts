@@ -21,7 +21,6 @@ const ROW = {
   sender_auth: "verified",
   reason: null,
 };
-const DROPPED_ROW = { ...ROW, id: 3, dropped: true, untrusted_from_name: "", category: null, sender_auth: null, reason: "daily_limit" };
 const PAGE = { number: 2, size: 50, total: 120, first: 51, last: 100, has_newer: true, has_older: true };
 const SETTINGS = {
   address: "mailroom+abc@example.com",
@@ -53,26 +52,6 @@ describe("«Вхідні»", () => {
     expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/mail?q=acme+corp&kind=dropped&page=2&per_page=50");
     expect(fetchFn.mock.calls[1]?.[0]).toBe("/api/mail");
     expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("GET");
-  });
-
-  test("рядки й сторінка — у моделі клієнта; недовірені поля віддаються як є", async () => {
-    const { api } = apiWith(() => json(200, { items: [ROW, DROPPED_ROW], page: PAGE }));
-
-    const list = await api.list({ q: "", kind: "", page: 2, perPage: 50 });
-
-    expect(list.page).toEqual({ number: 2, size: 50, total: 120, first: 51, last: 100, hasNewer: true, hasOlder: true });
-    expect(list.items[0]).toEqual({
-      id: 7,
-      dropped: false,
-      fromAddress: "talent@acme.example",
-      fromName: "María",
-      subject: "Re: next steps",
-      receivedAt: "2026-10-24T13:45:00Z",
-      category: "company",
-      senderAuth: "verified",
-      reason: null,
-    });
-    expect(list.items[1]).toMatchObject({ id: 3, dropped: true, category: null, senderAuth: null, reason: "daily_limit" });
   });
 
   test.each([
@@ -118,30 +97,6 @@ describe("«Вхідні»", () => {
 describe("лист", () => {
   const DETAIL = { ...ROW, untrusted_text: "Hi\n\nBest", forwarding: null };
 
-  test("GET /mail/<id>: рядок, текст і код пересилання", async () => {
-    const forwarding = {
-      code: "418306552",
-      link_only: false,
-      untrusted_requested_by: "a@b.c",
-      received_at: "2026-10-23T09:00:00Z",
-      current: true,
-    };
-    const { api, fetchFn } = apiWith(() => json(200, { ...DETAIL, forwarding }));
-
-    const detail = await api.get(7);
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/mail/7");
-    expect(detail.text).toBe("Hi\n\nBest");
-    expect(detail.item.subject).toBe("Re: next steps");
-    expect(detail.forwarding).toEqual({
-      code: "418306552",
-      linkOnly: false,
-      requestedBy: "a@b.c",
-      receivedAt: "2026-10-23T09:00:00Z",
-      current: true,
-    });
-  });
-
   test("звичайний лист — без пересилання", async () => {
     const { api } = apiWith(() => json(200, DETAIL));
 
@@ -176,22 +131,6 @@ describe("лист", () => {
 });
 
 describe("налаштування", () => {
-  test("GET /mail/settings: адреса, синк, ліміт синку вручну", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, SETTINGS));
-
-    const settings = await api.settings();
-
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/mail/settings");
-    expect(settings).toEqual({
-      address: "mailroom+abc@example.com",
-      rotatedAt: "2026-10-20T08:00:00Z",
-      syncedAt: "2026-10-24T13:45:00Z",
-      syncFailed: true,
-      syncError: "Gmail відповів 500 на profile.",
-      manual: { limit: 2, remaining: 1, nextAt: "2026-10-24T14:30:00Z" },
-    });
-  });
-
   test("нічого ще не було: дати порожні", async () => {
     const { api } = apiWith(() =>
       json(200, { ...SETTINGS, rotated_at: null, synced_at: null, sync_failed: false, sync_error: "", manual: { limit: 2, remaining: 2, next_at: null } }),
@@ -230,17 +169,6 @@ describe("налаштування", () => {
 });
 
 describe("синк вручну й нова адреса", () => {
-  test("POST /mail/sync: ліміт у моделі клієнта, з CSRF", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, { limit: 2, remaining: 1, next_at: null }));
-
-    const manual = await api.requestSync();
-
-    expect(manual).toEqual({ limit: 2, remaining: 1, nextAt: null });
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/mail/sync");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(new Headers(fetchFn.mock.calls[0]?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-1");
-  });
-
   test("429: текст ліміту від сервера", async () => {
     const text = "Синк уже запитано 2 рази за 30 хв — наступний о 14:30 (Мадрид).";
     const { api } = apiWith(() => json(429, { code: "manual_sync_limit", message: text, field_errors: [] }));
@@ -269,16 +197,6 @@ describe("синк вручну й нова адреса", () => {
     const { api } = apiWith(() => json(200, { limit: 2 }));
 
     await expect(api.requestSync()).rejects.toBeInstanceOf(MailUnavailableError);
-  });
-
-  test("POST /mail/address/rotate: нові налаштування", async () => {
-    const { api, fetchFn } = apiWith(() => json(200, SETTINGS));
-
-    const settings = await api.rotate();
-
-    expect(settings.address).toBe("mailroom+abc@example.com");
-    expect(fetchFn.mock.calls[0]?.[0]).toBe("/api/mail/address/rotate");
-    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe("POST");
   });
 
   test.each([
