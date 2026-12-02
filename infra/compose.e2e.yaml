@@ -2,7 +2,7 @@
 #   JOBOFFER_POSTGRES_PASSWORD=… JOBOFFER_WEB_PORT=18174 \
 #     docker compose -p joboffer-e2e -f infra/compose.yaml -f infra/compose.e2e.yaml up -d --build --wait
 # Назовні — лише порт веба (127.0.0.1): postgres, app і agent на хост не публікуються, тож не займають порти робочого стека.
-# Запускає все це scripts/e2e.sh.
+# Запускає все це scripts/ci.sh e2e.
 services:
   postgres:
     ports: !reset []

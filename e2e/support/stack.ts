@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-/** Адреса веба тестового стека: порт задає scripts/e2e.sh (JOBOFFER_WEB_PORT). */
+/** Адреса веба тестового стека: порт задає scripts/ci.sh e2e (JOBOFFER_WEB_PORT). */
 export function webUrl(): string {
   return `http://localhost:${required("JOBOFFER_WEB_PORT")}`;
 }
@@ -10,7 +10,7 @@ export function webUrl(): string {
 function required(name: string): string {
   const value = process.env[name];
   if (value === undefined || value === "") {
-    throw new Error(`${name} не задано: запускай через scripts/e2e.sh`);
+    throw new Error(`${name} не задано: запускай через scripts/ci.sh e2e`);
   }
   return value;
 }

@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 import { webUrl } from "./support/stack";
 
-// Стек піднімає scripts/e2e.sh (compose: postgres, app, agent, web), тут лише клієнт. Кожен сценарій має власного
+// Стек піднімає scripts/ci.sh e2e (compose: postgres, app, agent, web), тут лише клієнт. Кожен сценарій має власного
 // користувача, тож файли йдуть паралельно.
 export default defineConfig({
   testDir: "tests",
