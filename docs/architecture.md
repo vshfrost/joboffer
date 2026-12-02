@@ -27,7 +27,8 @@ app/tests/
   support/       in-memory адаптери й фікстури для core-тестів; `postgres.py` — Postgres на воркер xdist
 ```
 
-Сценарії на Postgres (identity, sessions, signup, signup_invites, google_login, oauth, onboarding, profile, jobs) беруть
+Сценарії на Postgres (identity, sessions, signup, signup_invites, google_login, oauth, onboarding, profile, jobs, facts, gaps, analysis, triage,
+applications, documents, photos, scenarios, full_flow) беруть
 `UnitOfWorkFactory` з фікстури `uow_factory` (`tests/acceptance/conftest.py`): перед сценарієм усі таблиці порожні (один
 `TRUNCATE … CASCADE`), заборона IO знята лише для з'єднання з цією базою. Решта сценаріїв ще на in-memory адаптерах
 (`tests/support/<контекст>.py`) і переходять по контекстах. Нова поведінка репозиторію — рядок сценарію, а не тест у `integration/`.

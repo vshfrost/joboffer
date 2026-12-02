@@ -141,6 +141,27 @@ class World:
         self.bare_jobs += 1
         return self.add_job(user, f"Great job. Number {self.bare_jobs}.")
 
+    def add_bare_jobs(self, user: UserId, count: int) -> None:
+        """Пачка вакансій без вимог в одній транзакції, кожна на хвилину новіша за попередню."""
+        stamps = []
+        for _ in range(count):
+            self.bare_jobs += 1
+            self.clock.advance(timedelta(minutes=1))
+            stamps.append((f"Great job. Number {self.bare_jobs}.", self.clock.now()))
+
+        async def run() -> None:
+            async with self.uow_factory() as uow:
+                for text, now in stamps:
+                    await uow.jobs.add(
+                        user,
+                        JobId(self.ids.new()),
+                        NewJob(text=text, title="Engineer", company="Acme"),
+                        now,
+                    )
+                await uow.commit()
+
+        self.portal.call(run)
+
     def add_job(self, user: UserId, text: str | None, title: str = "Engineer") -> int:
         """Вакансія користувача; кожна на хвилину новіша за попередню."""
         self.clock.advance(timedelta(minutes=1))
@@ -239,8 +260,7 @@ def _job_bare(world: World, name: str) -> None:
 
 @given(parsers.parse('у "{name}" є {count:d} вакансій без вимог'))
 def _jobs_bare(world: World, name: str, count: int) -> None:
-    for _ in range(count):
-        world.add_bare_job(world.user(name))
+    world.add_bare_jobs(world.user(name), count)
 
 
 @given(parsers.parse('агент оцінив вакансію {number:d} "{name}" скором {score:d}'))
