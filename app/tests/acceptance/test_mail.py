@@ -1,7 +1,7 @@
 """Кроки для features/mail_*.feature і features/replies_*.feature: use cases пошти (синк, «Вхідні»,
-налаштування) і відповідей на подачі (зіставлення, розбір, список, черги для вебу) + in-memory адаптери.
+налаштування) і відповідей на подачі (зіставлення, розбір, список, черги для вебу) + Postgres через портал.
 
-Скринька застосунку — `FakeMailbox`, сховище — `InMemoryMailUnitOfWork`; час стоїть на `NOW`, лист
+Скринька застосунку — `FakeMailbox`, сховище — справжній Postgres сценарію; час стоїть на `NOW`, лист
 «надходить» у минулому (`отриманий N год. тому`). Два користувачі: «Богдан» і «Наталя». Лист у сценарії має
 id скриньки («m1»): тема за замовчуванням «Re: m1», за темою його і впізнають у «Вхідних».
 Умови листа йдуть через кому: `у скриньці є лист "m1" на мою адресу, від "hr@acme.example", отриманий 2 дн. тому`.
@@ -11,7 +11,7 @@ id скриньки («m1»): тема за замовчуванням «Re: m1�
 
 import functools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,6 +22,7 @@ from pytest_bdd import given as bdd_given
 from pytest_bdd import parsers, scenarios
 from pytest_bdd import then as bdd_then
 from pytest_bdd import when as bdd_when
+from sqlalchemy import text
 
 from application.applications.use_cases import ApplicationUseCases
 from application.contracts.actor import Actor, Channel, Scope
@@ -40,6 +41,7 @@ from domain.mail.inbox import MailListItem, MailQuery, ManualSyncLimit
 from domain.mail.mail import (
     MAX_DROPPED_SUBJECT,
     DroppedRecord,
+    DropReason,
     IncomingMail,
     MailboxError,
 )
@@ -48,18 +50,14 @@ from domain.profile.contacts import Contacts
 from domain.profile.profile import Profile
 from domain.shared.errors import DomainError, InvalidFields
 from domain.shared.local_time import local_time
+from infrastructure.db.mail.repository import SYNC_LOCK_KEY
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support import linkedin_alerts
-from tests.support.applications import InMemoryApplicationUnitOfWork
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork
-from tests.support.mail import (
-    FakeMailbox,
-    InMemoryMailUnitOfWork,
-    MailStore,
-    auth_headers,
-    user,
-)
+from tests.support.mail import FakeMailbox, auth_headers, user
+from tests.support.users import create_user
 
 scenarios(
     "features/mail_sync.feature",
@@ -122,25 +120,31 @@ def actor_of(user_id: UserId) -> Actor:
 
 
 class World:
-    def __init__(self, portal: BlockingPortal) -> None:
+    def __init__(
+        self,
+        portal: BlockingPortal,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
+    ) -> None:
         self.portal = portal
+        self.uow_factory = uow_factory
+        self.db = db
         self.clock = FakeClock(NOW)
-        self.store = MailStore()
         self.box = FakeMailbox()
-        self.sync_mail = MailSyncUseCases(
-            lambda: InMemoryMailUnitOfWork(self.store), self.clock, SequentialIds()
-        )
+        # Один лічильник на всі use cases: id вакансій і листів не збігаються між собою.
+        self.ids = SequentialIds(start=1000)
+        for name, user_id in USERS.items():
+            create_user(portal, uow_factory, user_id, name, NOW)
+        # Номери листів і відповідей рахує база (identity): у сценарії вони починаються з 1, як і для користувача.
+        for table in ("mail_messages", "job_replies"):
+            db.execute(f"ALTER TABLE {table} ALTER COLUMN id RESTART")  # noqa: S608
+        self.sync_mail = MailSyncUseCases(uow_factory, self.clock, self.ids)
         self.mail = self.use_cases(MAILBOX)
-        # Вакансії й подачі лежать у тому самому сховищі, що й пошта: синк бачить їх у своїй транзакції.
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.store.jobs), self.clock, SequentialIds()
-        )
-        self.applications = ApplicationUseCases(
-            lambda: InMemoryApplicationUnitOfWork(self.store.jobs), self.clock
-        )
-        self.replies = ReplyUseCases(
-            lambda: InMemoryMailUnitOfWork(self.store), self.clock
-        )
+        self.jobs = JobUseCases(uow_factory, self.clock, self.ids)
+        self.applications = ApplicationUseCases(uow_factory, self.clock)
+        self.replies = ReplyUseCases(uow_factory, self.clock)
+        # Транзакція «іншого процесу», що тримає лок синку, поки сценарій не закінчиться.
+        self.lock_holder: Any = None
         self.job_numbers: dict[tuple[str, str], int] = {}
         self.me = "Богдан"
         self.error: Exception | None = None
@@ -163,9 +167,39 @@ class World:
         self.seen: list[str] = []
 
     def use_cases(self, mailbox: str) -> MailUseCases:
-        return MailUseCases(
-            lambda: InMemoryMailUnitOfWork(self.store), self.clock, mailbox
+        return MailUseCases(self.uow_factory, self.clock, mailbox)
+
+    def hold_sync_lock(self) -> None:
+        self.lock_holder = self.uow_factory()
+        self.portal.call(self.lock_holder.__aenter__)
+        self.portal.call(
+            self.lock_holder.session.execute,
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": SYNC_LOCK_KEY},
         )
+
+    def release_sync_lock(self) -> None:
+        if self.lock_holder is not None:
+            self.portal.call(self.lock_holder.__aexit__, None, None, None)
+            self.lock_holder = None
+
+    def sync_state(self) -> tuple[str | None] | None:
+        """`(history_id,)` рядка стану синку скриньки або None, якщо синк ще не зберігав стан."""
+        rows = self.db.rows(
+            "SELECT history_id FROM mail_sync_state WHERE mailbox = :mailbox",
+            mailbox=MAILBOX,
+        )
+        return None if not rows else (rows[0][0],)
+
+    def set_profile_email(self, user_id: UserId, email: str) -> None:
+        async def save() -> None:
+            async with self.uow_factory() as uow:
+                await uow.profiles.replace(
+                    user_id, Profile(contacts=Contacts(email=email)), self.clock.now()
+                )
+                await uow.commit()
+
+        self.portal.call(save)
 
     @property
     def actor(self) -> Actor:
@@ -252,7 +286,18 @@ class World:
         ]
 
     def dropped_record(self, gmail_id: str) -> DroppedRecord:
-        return self.store.dropped[gmail_id][1]
+        ((reason, received_at, sender, subject),) = self.db.rows(
+            "SELECT reason, received_at, from_address, subject FROM mail_dropped "
+            "WHERE gmail_id = :gmail_id",
+            gmail_id=gmail_id,
+        )
+        return DroppedRecord(
+            gmail_id=gmail_id,
+            reason=DropReason(reason),
+            received_at=received_at,
+            from_address=sender,
+            subject=subject,
+        )
 
     def job_number(self, name: str, title: str) -> int:
         return self.job_numbers[(name, title)]
@@ -287,8 +332,12 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal) -> World:
-    return World(portal)
+def world(
+    portal: BlockingPortal, uow_factory: UnitOfWorkFactory, db: Database
+) -> Iterator[World]:
+    world = World(portal, uow_factory, db)
+    yield world
+    world.release_sync_lock()
 
 
 def code_of(world: World) -> str:
@@ -484,8 +533,8 @@ def mailbox_has_many(world: World, count: str) -> None:
 
 @bdd_given(rx(r'^скринька недоступна з помилкою "(?P<message>[^"]*)"$'))
 def mailbox_fails(world: World, message: str) -> None:
-    state = world.store.sync.get(MAILBOX)
-    world.cursor_before = None if state is None else state.history_id
+    state = world.sync_state()
+    world.cursor_before = None if state is None else state[0]
     world.box.error = MailboxError(message)
 
 
@@ -501,7 +550,7 @@ def cursor_expired(world: World) -> None:
 
 @bdd_given("синк пошти уже виконується в іншому процесі")
 def sync_busy(world: World) -> None:
-    world.store.sync_busy = True
+    world.hold_sync_lock()
 
 
 # --- синк ---------------------------------------------------------------------------------------
@@ -576,9 +625,9 @@ def sync_failed(world: World, message: str) -> None:
 
 @bdd_then("курсор синку лишився тим, що був до збою")
 def cursor_kept(world: World) -> None:
-    state = world.store.sync.get(MAILBOX)
+    state = world.sync_state()
     assert state is not None
-    assert state.history_id == world.cursor_before
+    assert state[0] == world.cursor_before
 
 
 @bdd_then(rx(r'^у налаштуваннях видно помилку синку "(?P<message>[^"]*)"$'))
@@ -731,7 +780,11 @@ def page_counts(world: World, count: str, total: str) -> None:
 
 def number_of(world: World, gmail_id: str) -> int:
     """Номер листа у «Вхідних» його власника: за ним лист відкривають."""
-    owner = world.store.messages[gmail_id][0]
+    owner = UserId(
+        world.db.scalar(
+            "SELECT user_id FROM mail_messages WHERE gmail_id = :g", g=gmail_id
+        )
+    )
     name = next(name for name, user_id in USERS.items() if user_id == owner)
     (found,) = [i for i in world.in_inbox(name, gmail_id) if not i.dropped]
     return found.id
@@ -881,14 +934,18 @@ def sync_limit_time(world: World, time: str) -> None:
 
 @bdd_then(rx(r"^(?P<count>\d+) запит\w* синку позначено виконаними$"))
 def requests_handled(world: World, count: str) -> None:
-    handled = [r for r in world.store.sync_requests if r[2] is not None]
-    assert len(handled) == int(count)
+    handled = world.db.scalar(
+        "SELECT count(*) FROM mail_sync_requests WHERE handled_at IS NOT NULL"
+    )
+    assert handled == int(count)
 
 
 @bdd_then(rx(r"^(?P<count>\d+) запит\w* синку чека\w+ на виконання$"))
 def requests_pending(world: World, count: str) -> None:
-    pending = [r for r in world.store.sync_requests if r[2] is None]
-    assert len(pending) == int(count)
+    pending = world.db.scalar(
+        "SELECT count(*) FROM mail_sync_requests WHERE handled_at IS NULL"
+    )
+    assert pending == int(count)
 
 
 # --- кілька користувачів ------------------------------------------------------------------------
@@ -970,12 +1027,12 @@ def applied_to(world: World, title: str, company: str, conditions: str | None) -
 
 @bdd_given(rx(r'^мій email у профілі — "(?P<email>[^"]*)"$'))
 def profile_email(world: World, email: str) -> None:
-    world.store.profiles[USERS[world.me]] = Profile(contacts=Contacts(email=email))
+    world.set_profile_email(USERS[world.me], email)
 
 
 @bdd_given("записи зіставлення листів видалено")
 def replies_wiped(world: World) -> None:
-    world.store.replies.clear()
+    world.db.execute("DELETE FROM job_replies")
 
 
 # --- відповіді на подачі: зіставлення -----------------------------------------------------------
@@ -1336,7 +1393,9 @@ def vacancy(world: World, number: str) -> Any:
 
 
 def mail_number(world: World, gmail_id: str) -> int:
-    return list(world.store.messages).index(gmail_id) + 1
+    return int(
+        world.db.scalar("SELECT id FROM mail_messages WHERE gmail_id = :g", g=gmail_id)
+    )
 
 
 @action(
@@ -1441,21 +1500,35 @@ def text_added(world: World, number: str) -> None:
     )
 
 
+def alerts_processed_at(world: World, gmail_id: str) -> Any:
+    return world.db.scalar(
+        "SELECT alerts_processed_at FROM mail_messages WHERE gmail_id = :g", g=gmail_id
+    )
+
+
+def parse_error(world: World, gmail_id: str) -> str:
+    return str(
+        world.db.scalar(
+            "SELECT parse_error FROM mail_messages WHERE gmail_id = :g", g=gmail_id
+        )
+    )
+
+
 @bdd_then(rx(r'^лист "(?P<gmail_id>[^"]*)" розібрано як алерт$'))
 def alert_processed(world: World, gmail_id: str) -> None:
-    assert mail_number(world, gmail_id) in world.store.alerts_processed
+    assert alerts_processed_at(world, gmail_id) is not None
 
 
 @bdd_then(rx(r'^лист "(?P<gmail_id>[^"]*)" не розібрано як алерт$'))
 def alert_not_processed(world: World, gmail_id: str) -> None:
-    assert mail_number(world, gmail_id) not in world.store.alerts_processed
+    assert alerts_processed_at(world, gmail_id) is None
 
 
 @bdd_then(rx(r'^на листі "(?P<gmail_id>[^"]*)" помилка розбору "(?P<error>[^"]*)"$'))
 def mail_parse_error(world: World, gmail_id: str, error: str) -> None:
-    assert world.store.messages[gmail_id][1].parse_error == error
+    assert parse_error(world, gmail_id) == error
 
 
 @bdd_then(rx(r'^на листі "(?P<gmail_id>[^"]*)" помилки розбору нема$'))
 def mail_without_parse_error(world: World, gmail_id: str) -> None:
-    assert world.store.messages[gmail_id][1].parse_error == ""
+    assert parse_error(world, gmail_id) == ""
