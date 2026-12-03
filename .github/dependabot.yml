@@ -30,10 +30,6 @@ updates:
       - dependency-name: typescript
         update-types:
           - version-update:semver-major
-      # cropperjs 2 має зовсім нове API; міграція — окремою задачею.
-      - dependency-name: cropperjs
-        update-types:
-          - version-update:semver-major
       # altcha 3 має новий формат задачі й API віджета, а бекенд реалізує формат v1; міграція — окремою задачею.
       - dependency-name: altcha
         update-types:
