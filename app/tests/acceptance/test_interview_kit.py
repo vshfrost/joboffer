@@ -10,6 +10,7 @@
 Чернетка стартує з типового пакета для кожного збереження.
 """
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -35,13 +36,11 @@ from application.prep.kit import InterviewKitUseCases
 from domain.facts.fact import NewFact
 from domain.facts.ids import FactId
 from domain.shared.local_time import local_day
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.acceptance.test_prep_topics import World as TopicsWorld
 from tests.acceptance.test_prep_topics import action, item, rx, text, words
 from tests.support.clock import FakeClock
-from tests.support.facts import InMemoryFactUnitOfWork
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.kit import InMemoryKitUnitOfWork, KitStore
 
 scenarios("features/interview_kit.feature")
 
@@ -124,19 +123,14 @@ def put[T](items: list[T], position: int, value: T, make: Callable[[int], T]) ->
 
 class World(TopicsWorld):
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
-        super().__init__(portal, clock, ids)
-        self.facts_store = FactStore.empty()
-        self.kit_store = KitStore.empty()
-        self.kits = InterviewKitUseCases(
-            lambda: InMemoryKitUnitOfWork(
-                self.jobs_store, self.prep_store, self.facts_store, self.kit_store
-            ),
-            clock,
-            ids,
-            KitPrompts(),
-        )
+        super().__init__(portal, clock, ids, uow_factory)
+        self.kits = InterviewKitUseCases(uow_factory, clock, ids, KitPrompts())
         self.draft = Draft()
         self.kit_brief: KitBriefData | None = None
         self.kit: KitData | None = None
@@ -148,7 +142,7 @@ class World(TopicsWorld):
 
     def add_fact(self, kind: str, fact_text: str, *, confirmed: bool) -> None:
         async def add() -> None:
-            async with InMemoryFactUnitOfWork(self.facts_store) as uow:
+            async with self.uow_factory() as uow:
                 added = await uow.facts.add(
                     self.actor.user_id,
                     FactId(self.ids.new()),
@@ -188,8 +182,13 @@ class World(TopicsWorld):
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def nth[T](items: tuple[T, ...], position: str, what: str) -> T:
@@ -220,9 +219,7 @@ def analysed_job(
     world: World, title: str, company: str | None, score: str, gaps: str | None
 ) -> None:
     world.add_job(title, company or "")
-    number = len(
-        [key for key in world.jobs_store.jobs if key[0] == world.actor.user_id]
-    )
+    number = world.job_count()
     world.analyse(number, int(score), words(gaps or ""))
 
 
@@ -387,6 +384,22 @@ def brief_previous(world: World, version: str, question: str) -> None:
 @action(r"^я (?:зберігаю|зберіг) пакет до вакансії (?P<job>\d+)$")
 def save_kit(world: World, job: str) -> None:
     world.save_kit(int(job))
+
+
+@bdd_when(rx(r"^я одночасно зберігаю пакет до вакансії (?P<job>\d+) тричі$"))
+def save_kit_concurrently(world: World, job: str) -> None:
+    data = world.draft.input()
+
+    async def race() -> None:
+        await asyncio.gather(
+            *(
+                world.kits.save_interview_kit(world.actor, int(job), data)
+                for _ in range(3)
+            )
+        )
+
+    world.attempt(race)
+    assert world.error is None, world.error
 
 
 @bdd_when(rx(r"^я читаю останній пакет вакансії (?P<job>\d+)$"))

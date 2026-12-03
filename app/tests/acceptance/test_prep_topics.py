@@ -1,5 +1,5 @@
 """Кроки для features/prep_topics.feature: use cases тем підготовки, вакансій, аналізу й подач +
-in-memory адаптери через портал.
+Postgres через портал.
 
 Усі значення в кроках — у лапках і можуть бути порожніми, тому кроки — регулярні вирази з
 іменованими групами. «Припустимо я зберіг …» і «Якщо я зберігаю …» — один і той самий крок; у
@@ -8,6 +8,7 @@ in-memory адаптери через портал.
 як `а×120` (символ, «×», кількість), а перенос рядка в значенні — як `\\n`.
 """
 
+import asyncio
 import functools
 import re
 from collections.abc import Callable
@@ -33,13 +34,11 @@ from application.prep.use_cases import PrepUseCases
 from domain.identity.ids import UserId
 from domain.prep.topic import TopicStatus
 from domain.shared.errors import DomainError
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
-from tests.support.applications import InMemoryApplicationUnitOfWork
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.facts import Store as FactStore
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
-from tests.support.prep import InMemoryPrepUnitOfWork, PrepStore
+from tests.support.users import create_user
 
 scenarios("features/prep_topics.feature")
 
@@ -92,33 +91,21 @@ def action(pattern: str) -> Callable[[Step], Step]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.prep_store = PrepStore.empty()
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.applications = ApplicationUseCases(
-            lambda: InMemoryApplicationUnitOfWork(self.jobs_store), clock
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store, FactStore.empty(), {}, {}
-            ),
-            clock,
-            ids,
-            FakePrompts(),
-        )
-        self.prep = PrepUseCases(
-            lambda: InMemoryPrepUnitOfWork(self.jobs_store, self.prep_store),
-            clock,
-            ids,
-            FakePrompts(),
-        )
+        self.uow_factory = uow_factory
+        self.db = Database(portal, uow_factory)
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.applications = ApplicationUseCases(uow_factory, clock)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, FakePrompts())
+        self.prep = PrepUseCases(uow_factory, clock, ids, FakePrompts())
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.error: DomainError | None = None
@@ -128,8 +115,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -157,6 +146,15 @@ class World:
         except DomainError as error:
             self.error = error
             return None
+
+    def job_count(self) -> int:
+        """Скільки вакансій у поточного користувача: номер останньої доданої."""
+        return int(
+            self.db.scalar(
+                "SELECT count(*) FROM jobs WHERE user_id = :user",
+                user=self.actor.user_id.value,
+            )
+        )
 
     # --- вакансії й аналіз ---------------------------------------------------------------------
 
@@ -203,8 +201,13 @@ def item(slug: str, gap: str = "Прогалина", **fields: str) -> TopicInpu
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, передумови -----------------------------------------------------------------------
@@ -233,9 +236,7 @@ def analysed_job(
     world: World, title: str, company: str | None, score: str, gaps: str | None
 ) -> None:
     world.add_job(title, company or "")
-    number = len(
-        [key for key in world.jobs_store.jobs if key[0] == world.actor.user_id]
-    )
+    number = world.job_count()
     world.analyse(number, int(score), words(gaps or ""))
 
 
@@ -252,6 +253,26 @@ def raw_job(world: World, title: str) -> None:
 )
 def reanalyse(world: World, number: str, score: str) -> None:
     world.analyse(int(number), int(score), [])
+
+
+@bdd_when(
+    rx(
+        r'^я одночасно (?P<count>\d+) рази? зберігаю тему "(?P<slug>[^"]*)" для вакансії (?P<job>\d+)'
+        r' з gap "(?P<gap>[^"]*)"$'
+    )
+)
+def save_topic_concurrently(
+    world: World, count: str, slug: str, job: str, gap: str
+) -> None:
+    async def race() -> None:
+        await asyncio.gather(
+            *(
+                world.prep.save_prep_topics(world.actor, int(job), [item(slug, gap)])
+                for _ in range(int(count))
+            )
+        )
+
+    world.attempt(race)
 
 
 @bdd_when(rx(r"^я ховаю вакансію (?P<number>\d+)$"))

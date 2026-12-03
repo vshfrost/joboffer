@@ -1,9 +1,9 @@
-"""Кроки для features/sources_manage.feature: керування джерелами через use case й in-memory адаптери,
-без мережі й бази.
+"""Кроки для features/sources_manage.feature: керування джерелами через use case і справжній Postgres
+сценарію, без мережі.
 
-Джерела й стани прогону «у мене» / «у "Наталя"» задаються напряму в сховищі; додавання, вимкнення й
+Джерела й стани прогону «у мене» / «у "Наталя"» записуються напряму в базу; додавання, вимкнення й
 видалення — справжні виклики use case. Пробний запит слагу — `FakeProbe`. Вакансії для «лишаються»
-з'являються справжнім прогоном `SourceRunUseCases` на тому самому сховищі. Помилки use case не падають
+з'являються справжнім прогоном `SourceRunUseCases` на тій самій базі. Помилки use case не падають
 крок, а лягають у `world.error` — їх перевіряють кроки «отримую помилку …»."""
 
 import functools
@@ -33,15 +33,13 @@ from domain.sources.kinds import FeedSource, Platform, SourceKind
 from domain.sources.manage import CompanyRow, FeedRow, SourceList
 from domain.sources.posting import Posting
 from domain.sources.run import SourceRun, Subscription
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork
-from tests.support.source_manage import FakeProbe, InMemorySourceManageUnitOfWork
-from tests.support.source_runs import (
-    InMemorySourceRunUnitOfWork,
-    SourceRunStore,
-    registry,
-)
+from tests.support.source_db import SourceDb
+from tests.support.source_manage import FakeProbe
+from tests.support.source_runs import registry
+from tests.support.users import create_user
 
 scenarios("features/sources_manage.feature")
 
@@ -90,27 +88,23 @@ def summary_of(
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = SourceRunStore()
+        self.uow_factory = uow_factory
+        self.sources = SourceDb(portal, uow_factory)
         self.probe = FakeProbe()
         self.reads: list[Any] = []
         self.scripts = registry(KINDS.values(), self.reads)
-        self.manage = SourceManageUseCases(
-            lambda: InMemorySourceManageUnitOfWork(self.store), self.probe, ids
-        )
-        self.runs = SourceRunUseCases(
-            lambda: InMemorySourceRunUnitOfWork(self.store),
-            self.scripts,
-            clock,
-            ids,
-        )
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.store.jobs), clock, ids
-        )
+        self.manage = SourceManageUseCases(uow_factory, self.probe, ids)
+        self.runs = SourceRunUseCases(uow_factory, self.scripts, clock, ids)
+        self.jobs = JobUseCases(uow_factory, clock, ids)
         self.actors: dict[str, Actor] = {}
         self.me = ""
         # (користувач, вид, ref) → id джерела, відомий сценарію (і після видалення).
@@ -133,9 +127,7 @@ class World:
     def listing(self) -> SourceList:
         return self.portal.call(self.manage.list_sources, self.actor())
 
-    def seed(
-        self, user: str, kind: str, ref: str, name: str, *, enabled: bool
-    ) -> Subscription:
+    def subscription(self, user: str, kind: str, ref: str, name: str) -> Subscription:
         sub = Subscription(
             id=SourceId(self.ids.new()),
             user_id=self.actor(user).user_id,
@@ -143,8 +135,19 @@ class World:
             ref=ref,
             name=name,
         )
-        self.store.subscriptions[sub.id] = (sub, enabled)
         self.known[(user, sub.kind, ref)] = sub.id
+        return sub
+
+    def seed(
+        self, user: str, kind: str, ref: str, name: str, *, enabled: bool
+    ) -> Subscription:
+        sub = self.subscription(user, kind, ref, name)
+        self.sources.add(sub, enabled)
+        return sub
+
+    def subscription_of(self, user: str, kind: str, ref: str) -> Subscription:
+        sub_id = self.known[(user, KINDS[kind], ref)]
+        (sub,) = [s for s, _ in self.sources.subscriptions() if s.id == sub_id]
         return sub
 
     def source_id(self, user: str | None, kind: str, ref: str) -> str:
@@ -179,8 +182,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def succeeded(step: Step) -> Step:
@@ -212,8 +220,10 @@ def action(pattern: str) -> Callable[[Step], Step]:
 @bdd_given(rx(r'^є користувачі "(?P<first>[^"]*)" та "(?P<second>[^"]*)"$'))
 def users(world: World, first: str, second: str) -> None:
     for name in (first, second):
+        user_id = UserId(world.ids.new())
+        create_user(world.portal, world.uow_factory, user_id, name, world.clock.now())
         world.actors[name] = Actor(
-            user_id=UserId(world.ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
@@ -266,14 +276,14 @@ def last_run(
 ) -> None:
     sub_id = world.known[(world.me, KINDS[kind], ref)]
     summary = summary_of(found, imported, filtered, duplicate, completed)
-    world.store.runs[sub_id] = SourceRun(world.clock.now(), summary, error=None)
+    world.sources.save_run(sub_id, SourceRun(world.clock.now(), summary, error=None))
 
 
 @bdd_given(rx(rf'^останній прогін {SOURCE} закінчився помилкою "(?P<code>[^"]*)"$'))
 def last_run_failed(world: World, kind: str, ref: str, code: str) -> None:
     sub_id = world.known[(world.me, KINDS[kind], ref)]
-    world.store.runs[sub_id] = SourceRun(
-        world.clock.now(), ImportSummary(), FailureReason(code)
+    world.sources.save_run(
+        sub_id, SourceRun(world.clock.now(), ImportSummary(), FailureReason(code))
     )
 
 
@@ -299,8 +309,9 @@ def probe_fails(world: World, kind: str, ref: str, code: str) -> None:
     )
 )
 def probe_race(world: World, kind: str, ref: str) -> None:
-    def meanwhile() -> None:
-        world.seed(world.me, kind, ref, "Acme", enabled=True)
+    async def meanwhile() -> None:
+        sub = world.subscription(world.me, kind, ref, "Acme")
+        await world.sources.aadd(sub, True)
 
     world.probe.during[(PLATFORMS[kind], ref)] = meanwhile
 
@@ -573,20 +584,22 @@ def got_error(
     rx(rf'^компанія {SOURCE} користувача "(?P<owner>[^"]*)" лишилась увімкненою$')
 )
 def others_company_intact(world: World, kind: str, ref: str, owner: str) -> None:
-    sub, enabled = world.store.subscriptions[world.known[(owner, KINDS[kind], ref)]]
+    sub_id = world.known[(owner, KINDS[kind], ref)]
+    ((sub, enabled),) = [
+        (s, e) for s, e in world.sources.subscriptions() if s.id == sub_id
+    ]
     assert enabled
     assert sub.user_id == world.actor(owner).user_id
 
 
 @bdd_then(rx(rf'^стрічка {SOURCE} користувача "(?P<owner>[^"]*)" лишилась увімкненою$'))
 def others_feed_intact(world: World, kind: str, ref: str, owner: str) -> None:
-    _, enabled = world.store.subscriptions[world.known[(owner, KINDS[kind], ref)]]
-    assert enabled
+    assert world.sources.enabled_of(world.known[(owner, KINDS[kind], ref)])
 
 
 @bdd_then(rx(rf"^стану прогону {SOURCE} нема$"))
 def run_state_gone(world: World, kind: str, ref: str) -> None:
-    assert world.known[(world.me, KINDS[kind], ref)] not in world.store.runs
+    assert not world.sources.has_run(world.known[(world.me, KINDS[kind], ref)])
 
 
 @bdd_then(

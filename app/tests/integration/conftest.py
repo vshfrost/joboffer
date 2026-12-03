@@ -1,4 +1,4 @@
-"""Integration-тести: справжні зовнішні сервіси (testcontainers, потрібен Docker). Не входять у core-only."""
+"""Integration-тести: справжні зовнішні сервіси (testcontainers, потрібен Docker).."""
 
 from collections.abc import Iterator
 
