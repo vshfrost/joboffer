@@ -12,28 +12,11 @@ from application.jobs.use_cases import JobUseCases
 from domain.identity.ids import UserId
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.documents import DocumentStore, InMemoryDocuments
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
 from tests.support.users import create_user
 
 # 23:30 UTC 1 березня — у Мадриді вже 2 березня 00:30: «сьогодні» там і в UTC різні дні.
 MADRID_AFTER_MIDNIGHT = datetime(2026, 3, 1, 23, 30, tzinfo=UTC)
-
-
-class InMemoryApplicationUnitOfWork(InMemoryJobUnitOfWork):
-    """Вакансії й подачі зі stage-ом, як в `InMemoryJobUnitOfWork`, плюс документи лише для читання
-    (подача бере з них версію CV; зберігає документи `DocumentUseCases` в іншому UoW)."""
-
-    def __init__(self, store: Store, documents: DocumentStore | None = None) -> None:
-        super().__init__(store)
-        self._documents = documents if documents is not None else DocumentStore.empty()
-
-    @property
-    def documents(self) -> InMemoryDocuments:
-        if self._staged is None:
-            raise RuntimeError("UnitOfWork використовується поза `async with`")
-        return InMemoryDocuments(self._staged, self._documents)
 
 
 class ApplicationWorld:

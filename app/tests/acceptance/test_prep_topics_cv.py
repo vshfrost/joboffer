@@ -19,14 +19,10 @@ from domain.documents.ids import DocumentId
 from domain.facts.fact import FactKind, NewFact
 from domain.facts.ids import FactId
 from domain.identity.ids import UserId
-from tests.support.analysis import InMemoryAnalysisUnitOfWork
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
-from tests.support.documents import DocumentStore, InMemoryDocuments
-from tests.support.facts import InMemoryFacts
-from tests.support.facts import Store as FactStore
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
-from tests.support.prep import InMemoryPrepUnitOfWork, PrepStore
+from tests.support.users import create_user
 
 RULES = "Propose topics for the gaps."
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
@@ -39,45 +35,35 @@ class FakePrompts:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.ids = ids
-        self.jobs_store = Store.empty()
-        self.facts_store = FactStore.empty()
-        self.docs_store = DocumentStore.empty()
+        self.uow_factory = uow_factory
+        user_id = UserId(ids.new())
+        create_user(portal, uow_factory, user_id, "Богдан", NOW)
         self.actor = Actor(
-            user_id=UserId(ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
             scopes=frozenset(Scope),
             correlation_id="test",
         )
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.jobs_store), clock, ids
-        )
-        self.analysis = AnalysisUseCases(
-            lambda: InMemoryAnalysisUnitOfWork(
-                self.jobs_store, FactStore.empty(), {}, {}
-            ),
-            clock,
-            ids,
-            FakePrompts(),
-        )
-        self.prep = PrepUseCases(
-            lambda: InMemoryPrepUnitOfWork(
-                self.jobs_store, PrepStore.empty(), self.facts_store, self.docs_store
-            ),
-            clock,
-            ids,
-            FakePrompts(),
-        )
+        self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.analysis = AnalysisUseCases(uow_factory, clock, ids, FakePrompts())
+        self.prep = PrepUseCases(uow_factory, clock, ids, FakePrompts())
+        self.job_count = 0
 
     def analysed_job(self, title: str, gaps: list[str]) -> int:
         data = JobInput(text=f"Опис {title}", title=title, company="Acme")
         self.portal.call(self.jobs.add_job, self.actor, data)
-        number = len(self.jobs_store.jobs)
+        self.job_count += 1
+        number = self.job_count
         analysis = AnalysisInput(score=80, summary="Підсумок.", gaps=gaps)
         self.portal.call(self.analysis.save_analysis, self.actor, number, analysis)
         return number
@@ -86,9 +72,11 @@ class World:
         new = NewFact(FactKind.EXPERIENCE, text, confirmed=True)
 
         async def add() -> int:
-            added = await InMemoryFacts(self.facts_store).add(
-                self.actor.user_id, FactId(self.ids.new()), new, NOW
-            )
+            async with self.uow_factory() as uow:
+                added = await uow.facts.add(
+                    self.actor.user_id, FactId(self.ids.new()), new, NOW
+                )
+                await uow.commit()
             return added.number
 
         return self.portal.call(add)
@@ -103,13 +91,19 @@ class World:
             summary=summary,
             sections=(CvSection(CvSectionName.EXPERIENCE, (entry,)),),
         )
-        job_id = self.jobs_store.jobs[(self.actor.user_id, job)].id
 
         async def add() -> None:
-            documents = InMemoryDocuments(self.jobs_store, self.docs_store)
-            await documents.add(
-                self.actor.user_id, DocumentId(self.ids.new()), job_id, content, NOW
-            )
+            async with self.uow_factory() as uow:
+                found = await uow.jobs.get(self.actor.user_id, job)
+                assert found is not None
+                await uow.documents.add(
+                    self.actor.user_id,
+                    DocumentId(self.ids.new()),
+                    found.id,
+                    content,
+                    NOW,
+                )
+                await uow.commit()
 
         self.portal.call(add)
 
@@ -118,8 +112,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def lines(brief: TopicsBriefData) -> list[tuple[str, list[str]]]:

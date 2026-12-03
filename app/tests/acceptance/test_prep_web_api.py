@@ -30,13 +30,13 @@ from application.prep.quiz import QuizUseCases
 from application.prep.web import PrepWebUseCases
 from domain.shared.errors import InvalidValue
 from domain.shared.local_time import local_day
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.acceptance.test_prep_plan import World as PlanWorld
 from tests.acceptance.test_prep_plan import plan_steps
 from tests.acceptance.test_prep_quiz import QuizPrompts
 from tests.acceptance.test_prep_topics import action, item, rx, text, words
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.quiz import InMemoryQuizUnitOfWork, QuizStore
 
 scenarios("features/prep_web_api.feature")
 
@@ -46,18 +46,15 @@ KEY = ("Key point",)
 
 class World(PlanWorld):
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
-        super().__init__(portal, clock, ids)
-        self.quiz_store = QuizStore.empty()
-
-        def unit_of_work() -> InMemoryQuizUnitOfWork:
-            return InMemoryQuizUnitOfWork(
-                self.jobs_store, self.prep_store, self.quiz_store
-            )
-
-        self.quiz = QuizUseCases(unit_of_work, clock, ids, QuizPrompts())
-        self.web = PrepWebUseCases(unit_of_work, clock, self.prep)
+        super().__init__(portal, clock, ids, uow_factory)
+        self.quiz = QuizUseCases(uow_factory, clock, ids, QuizPrompts())
+        self.web = PrepWebUseCases(uow_factory, clock, self.prep)
         self.rows: list[TopicRowData] = []
         self.board: TopicBoardData | None = None
         self.page: TopicPageData | None = None
@@ -101,8 +98,13 @@ class World(PlanWorld):
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, передумови (як у test_prep_plan і test_prep_quiz) ------------------------------------
@@ -125,9 +127,7 @@ def analysed_job(
     world: World, title: str, company: str | None, score: str, gaps: str | None
 ) -> None:
     world.add_job(title, company or "")
-    number = len(
-        [key for key in world.jobs_store.jobs if key[0] == world.actor.user_id]
-    )
+    number = world.job_count()
     world.analyse(number, int(score), words(gaps or ""))
 
 

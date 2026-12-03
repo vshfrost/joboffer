@@ -16,15 +16,12 @@ from anyio.from_thread import BlockingPortal
 
 from application.mail.outgoing import OutgoingMailServices, OutgoingMailUseCases
 from domain.mail.outgoing import MailQuotaExceeded, MailUnavailable, OutgoingMail
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from infrastructure.gmail.client import OAUTH_URL, GmailCredentials
 from infrastructure.gmail.sender import GMAIL_SEND_SCOPE, GmailSender
 from infrastructure.templates.catalog import FileTemplates
 from tests.support.clock import FakeClock
-from tests.support.outgoing import (
-    FakeAudit,
-    InMemorySendUnitOfWork,
-    SendStore,
-)
+from tests.support.outgoing import FakeAudit
 
 SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 MAILROOM = "mailroom@example.com"
@@ -187,9 +184,11 @@ def test_a_network_failure_is_mail_unavailable(portal: BlockingPortal) -> None:
         )
 
 
-def use_cases(google: FakeGoogle, store: SendStore, limit: int) -> OutgoingMailUseCases:
+def use_cases(
+    google: FakeGoogle, uow_factory: UnitOfWorkFactory, limit: int
+) -> OutgoingMailUseCases:
     return OutgoingMailUseCases(
-        lambda: InMemorySendUnitOfWork(store),
+        uow_factory,
         FakeClock(),
         OutgoingMailServices(
             sender=sender(google),
@@ -200,11 +199,13 @@ def use_cases(google: FakeGoogle, store: SendStore, limit: int) -> OutgoingMailU
     )
 
 
-def test_the_real_signup_mail_has_the_code_and_no_links(portal: BlockingPortal) -> None:
+def test_the_real_signup_mail_has_the_code_and_no_links(
+    portal: BlockingPortal, uow_factory: UnitOfWorkFactory
+) -> None:
     google = FakeGoogle()
 
     portal.call(
-        use_cases(google, SendStore(), 50).send_signup_code, "a@example.com", "483920"
+        use_cases(google, uow_factory, 50).send_signup_code, "a@example.com", "483920"
     )
 
     message = sent_message(google)
@@ -217,9 +218,11 @@ def test_the_real_signup_mail_has_the_code_and_no_links(portal: BlockingPortal) 
     assert str(message["Subject"]).strip() != ""
 
 
-def test_over_the_daily_limit_no_request_reaches_google(portal: BlockingPortal) -> None:
+def test_over_the_daily_limit_no_request_reaches_google(
+    portal: BlockingPortal, uow_factory: UnitOfWorkFactory
+) -> None:
     google = FakeGoogle()
-    cases = use_cases(google, SendStore(), 2)
+    cases = use_cases(google, uow_factory, 2)
     for _ in range(2):
         portal.call(cases.send_signup_code, "a@example.com", "111111")
     requests_before = len(google.requests)
