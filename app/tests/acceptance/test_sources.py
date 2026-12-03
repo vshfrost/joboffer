@@ -1,5 +1,5 @@
 """Кроки для features/sources_import.feature: імпорт вакансій із джерела (фільтр профілю, дедуп, дописування
-тексту) через use cases й in-memory адаптери, без мережі й бази.
+тексту) через use cases і справжній Postgres сценарію, без мережі.
 
 Вакансії джерела накопичуються кроками «джерело віддає вакансію …» і йдуть в імпорт одним викликом
 («я імпортую вакансії з Greenhouse компанії …»). Поля вакансії — необовʼязкові пари `<назва поля> "<значення>"` у
@@ -37,10 +37,10 @@ from domain.shared.errors import DomainError, NotFound
 from domain.sources.importing import ImportSummary
 from domain.sources.kinds import FeedSource, Platform, SourceKind
 from domain.sources.posting import Posting
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork, Store
-from tests.support.sources import InMemorySourceImportUnitOfWork
+from tests.support.users import create_user
 
 scenarios("features/sources_import.feature")
 
@@ -92,19 +92,19 @@ def listed(text: str) -> tuple[str, ...]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = Store.empty()
+        self.uow_factory = uow_factory
         self.profiles: dict[UserId, Profile] = {}
-        self.imports = SourceImportUseCases(
-            lambda: InMemorySourceImportUnitOfWork(self.store, self.profiles),
-            clock,
-            ids,
-        )
-        self.jobs = JobUseCases(lambda: InMemoryJobUnitOfWork(self.store), clock, ids)
+        self.imports = SourceImportUseCases(uow_factory, clock, ids)
+        self.jobs = JobUseCases(uow_factory, clock, ids)
         self.actors: dict[str, Actor] = {}
         self.current = ""
         self.posted = 0
@@ -115,8 +115,10 @@ class World:
 
     def become(self, name: str) -> None:
         if name not in self.actors:
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
             self.actors[name] = Actor(
-                user_id=UserId(self.ids.new()),
+                user_id=user_id,
                 channel=Channel.WEB,
                 client_id="web",
                 grant_id=None,
@@ -137,6 +139,14 @@ class World:
 
     def change_profile(self, profile: Profile) -> None:
         self.profiles[self.actor.user_id] = profile
+        user_id = self.actor.user_id
+
+        async def save() -> None:
+            async with self.uow_factory() as uow:
+                await uow.profiles.replace(user_id, profile, self.clock.now())
+                await uow.commit()
+
+        self.portal.call(save)
 
     def offer(self, title: str, fields: str) -> None:
         values = dict(FIELD.findall(fields))
@@ -184,7 +194,7 @@ class World:
         """Вакансія з листа-алерту LinkedIn без тексту: її створює синк пошти, тут — передумова."""
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.store) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     self.actor.user_id,
                     JobId(self.ids.new()),
@@ -204,8 +214,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- хто я, час -----------------------------------------------------------------------------

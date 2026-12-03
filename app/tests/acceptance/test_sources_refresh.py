@@ -1,9 +1,9 @@
 """Кроки для features/sources_refresh.feature: прогін усіх увімкнених джерел усіх користувачів через
-use case й in-memory адаптери, без мережі й бази.
+use case і справжній Postgres сценарію, без мережі.
 
 Джерела користувачів (компанії й стрічки) задаються кроками «у "<користувач>" є компанія …» — таблиці
 керування з'являться в K45. Адаптер кожного виду — сценарій: що віддавати цілі чи яким кодом збоїти;
-«для … адаптера нема» прибирає вид з реєстру. Стан прогону читається зі сховища, вакансії — через
+«для … адаптера нема» прибирає вид з реєстру. Стан прогону читається з бази, вакансії — через
 use case вакансій."""
 
 from collections.abc import Callable
@@ -31,15 +31,12 @@ from domain.sources.kinds import FeedSource, Platform, SourceKind
 from domain.sources.posting import Posting
 from domain.sources.run import RefreshReport, SourceRun, Subscription
 from domain.sources.target import SourceTarget
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork
-from tests.support.source_runs import (
-    InMemorySourceRunUnitOfWork,
-    ScriptedSource,
-    SourceRunStore,
-    registry,
-)
+from tests.support.source_db import SourceDb
+from tests.support.source_runs import ScriptedSource, registry
+from tests.support.users import create_user
 
 scenarios("features/sources_refresh.feature")
 
@@ -71,12 +68,17 @@ def listed(text: str) -> tuple[str, ...]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = SourceRunStore()
+        self.uow_factory = uow_factory
+        self.sources = SourceDb(portal, uow_factory)
         self.reads: list[SourceTarget] = []
         self.scripts = registry(KINDS.values(), self.reads)
         self.without_adapter: set[SourceKind] = set()
@@ -89,9 +91,7 @@ class World:
         self.removed: dict[tuple[str, SourceKind, str], Subscription] = {}
         # target.ref → (є стан «alpha», вакансій) на момент читання.
         self.seen: dict[str, tuple[bool, int]] = {}
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.store.jobs), clock, ids
-        )
+        self.jobs = JobUseCases(uow_factory, clock, ids)
 
     def user(self, name: str) -> Actor:
         return self.actors[name]
@@ -102,12 +102,7 @@ class World:
             for kind, script in self.scripts.items()
             if kind not in self.without_adapter
         }
-        return SourceRunUseCases(
-            lambda: InMemorySourceRunUnitOfWork(self.store),
-            sources,
-            self.clock,
-            self.ids,
-        )
+        return SourceRunUseCases(self.uow_factory, sources, self.clock, self.ids)
 
     def subscribe(
         self, user: str, kind: str, ref: str, name: str, enabled: bool
@@ -119,11 +114,11 @@ class World:
             ref=ref,
             name=name,
         )
-        self.store.subscriptions[sub.id] = (sub, enabled)
+        self.sources.add(sub, enabled)
         return sub
 
     def find(self, user: str, kind: str, ref: str) -> Subscription:
-        for sub, _ in self.store.subscriptions.values():
+        for sub, _ in self.sources.subscriptions():
             if (sub.user_id, sub.kind, sub.ref) == (
                 self.user(user).user_id,
                 KINDS[kind],
@@ -169,16 +164,22 @@ class World:
 
     def state(self, user: str, kind: str, ref: str) -> SourceRun:
         sub = self.find(user, kind, ref)
-        assert sub.id in self.store.runs, f"у «{user}» нема стану {kind} «{ref}»"
-        return self.store.runs[sub.id]
+        run = self.sources.run_of(sub)
+        assert run is not None, f"у «{user}» нема стану {kind} «{ref}»"
+        return run
 
     def reads_of(self, kind: str, ref: str) -> int:
         return sum(1 for t in self.reads if (t.kind, t.ref) == (KINDS[kind], ref))
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 # --- користувачі, профіль, час --------------------------------------------------------------
@@ -187,8 +188,10 @@ def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World
 @bdd_given(rx(r'^є користувачі "(?P<first>[^"]*)" та "(?P<second>[^"]*)"$'))
 def users(world: World, first: str, second: str) -> None:
     for name in (first, second):
+        user_id = UserId(world.ids.new())
+        create_user(world.portal, world.uow_factory, user_id, name, world.clock.now())
         world.actors[name] = Actor(
-            user_id=UserId(world.ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
@@ -200,9 +203,14 @@ def users(world: World, first: str, second: str) -> None:
 @bdd_given(rx(rf"^у профілі {USER} слова назви \"(?P<words>[^\"]*)\"$"))
 def profile_keywords(world: World, user: str, words: str) -> None:
     uid = world.user(user).user_id
-    profile = world.store.profiles.get(uid, Profile())
-    rules = replace(profile.rules, title_keywords=listed(words))
-    world.store.profiles[uid] = replace(profile, rules=rules)
+    rules = replace(Profile().rules, title_keywords=listed(words))
+
+    async def save() -> None:
+        async with world.uow_factory() as uow:
+            await uow.profiles.replace(uid, Profile(rules=rules), world.clock.now())
+            await uow.commit()
+
+    world.portal.call(save)
 
 
 @bdd_given(rx(r"^минає (?P<hours>\d+) годин$"))
@@ -264,7 +272,10 @@ def watch_store(
     watched = world.find(user, watched_kind, watched_ref)
 
     async def look() -> None:
-        world.seen[ref] = (watched.id in world.store.runs, len(world.store.jobs.jobs))
+        world.seen[ref] = (
+            await world.sources.arun_of(watched) is not None,
+            await world.sources.ajob_count(),
+        )
 
     script.during[ref] = look
 
@@ -297,7 +308,7 @@ def source_removed_mid_run(
     doomed = world.find(user, watched_kind, watched_ref)
 
     async def remove() -> None:
-        del world.store.subscriptions[doomed.id]
+        await world.sources.adelete(doomed)
         world.removed[(user, doomed.kind, doomed.ref)] = doomed
 
     script.during[ref] = remove
@@ -412,18 +423,18 @@ def state_time(world: World, kind: str, ref: str, user: str) -> None:
 
 @bdd_then(rx(rf"^у {USER} нема стану {SOURCE}$"))
 def state_absent(world: World, user: str, kind: str, ref: str) -> None:
-    assert world.find(user, kind, ref).id not in world.store.runs
+    assert world.sources.run_of(world.find(user, kind, ref)) is None
 
 
 @bdd_then(rx(rf"^у {USER} один рядок стану {SOURCE}$"))
 def state_single(world: World, user: str, kind: str, ref: str) -> None:
-    sub = world.find(user, kind, ref)
-    assert [key for key in world.store.runs if key == sub.id] == [sub.id]
+    # Ключ рядка стану — id джерела, тож «один рядок» гарантує сама база: стан або є, або його нема.
+    assert world.sources.run_of(world.find(user, kind, ref)) is not None
 
 
 @bdd_then(rx(r"^усього рядків стану (?P<count>\d+)$"))
 def state_rows(world: World, count: str) -> None:
-    assert len(world.store.runs) == int(count)
+    assert world.sources.run_count() == int(count)
 
 
 @bdd_then(
@@ -447,5 +458,5 @@ def seen_while_reading(
 @bdd_then(rx(rf"^у {USER} нема ні джерела, ні стану {SOURCE}$"))
 def source_and_state_gone(world: World, user: str, kind: str, ref: str) -> None:
     doomed = world.removed[(user, KINDS[kind], ref)]
-    assert doomed.id not in world.store.subscriptions
-    assert doomed.id not in world.store.runs
+    assert not world.sources.has_source(doomed.id)
+    assert world.sources.run_of(doomed) is None

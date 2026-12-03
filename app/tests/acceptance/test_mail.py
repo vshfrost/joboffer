@@ -137,7 +137,7 @@ class World:
             create_user(portal, uow_factory, user_id, name, NOW)
         # Номери листів і відповідей рахує база (identity): у сценарії вони починаються з 1, як і для користувача.
         for table in ("mail_messages", "job_replies"):
-            db.execute(f"ALTER TABLE {table} ALTER COLUMN id RESTART")  # noqa: S608
+            db.execute(f"ALTER TABLE {table} ALTER COLUMN id RESTART")
         self.sync_mail = MailSyncUseCases(uow_factory, self.clock, self.ids)
         self.mail = self.use_cases(MAILBOX)
         self.jobs = JobUseCases(uow_factory, self.clock, self.ids)
