@@ -10,6 +10,7 @@
 Чернетка стартує з типового пакета для кожного збереження.
 """
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -383,6 +384,22 @@ def brief_previous(world: World, version: str, question: str) -> None:
 @action(r"^я (?:зберігаю|зберіг) пакет до вакансії (?P<job>\d+)$")
 def save_kit(world: World, job: str) -> None:
     world.save_kit(int(job))
+
+
+@bdd_when(rx(r"^я одночасно зберігаю пакет до вакансії (?P<job>\d+) тричі$"))
+def save_kit_concurrently(world: World, job: str) -> None:
+    data = world.draft.input()
+
+    async def race() -> None:
+        await asyncio.gather(
+            *(
+                world.kits.save_interview_kit(world.actor, int(job), data)
+                for _ in range(3)
+            )
+        )
+
+    world.attempt(race)
+    assert world.error is None, world.error
 
 
 @bdd_when(rx(r"^я читаю останній пакет вакансії (?P<job>\d+)$"))

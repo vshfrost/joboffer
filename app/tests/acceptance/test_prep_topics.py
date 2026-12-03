@@ -8,6 +8,7 @@ Postgres через портал.
 як `а×120` (символ, «×», кількість), а перенос рядка в значенні — як `\\n`.
 """
 
+import asyncio
 import functools
 import re
 from collections.abc import Callable
@@ -252,6 +253,26 @@ def raw_job(world: World, title: str) -> None:
 )
 def reanalyse(world: World, number: str, score: str) -> None:
     world.analyse(int(number), int(score), [])
+
+
+@bdd_when(
+    rx(
+        r'^я одночасно (?P<count>\d+) рази? зберігаю тему "(?P<slug>[^"]*)" для вакансії (?P<job>\d+)'
+        r' з gap "(?P<gap>[^"]*)"$'
+    )
+)
+def save_topic_concurrently(
+    world: World, count: str, slug: str, job: str, gap: str
+) -> None:
+    async def race() -> None:
+        await asyncio.gather(
+            *(
+                world.prep.save_prep_topics(world.actor, int(job), [item(slug, gap)])
+                for _ in range(int(count))
+            )
+        )
+
+    world.attempt(race)
 
 
 @bdd_when(rx(r"^я ховаю вакансію (?P<number>\d+)$"))
