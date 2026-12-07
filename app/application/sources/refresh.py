@@ -44,7 +44,9 @@ class SourceRunUseCases:
         """Читає всі увімкнені джерела й імпортує вакансії; стан кожного джерела користувача —
         один рядок (час, лічильники, код помилки). Збій джерела (`SourceError`, чи нема адаптера
         — `unsupported`) іде в його стан, решта продовжує; так само будь-який інший збій читання
-        (`invalid`). Джерело, видалене посеред прогону, пропускається. Прогін, що вже йде в
+        (`invalid`). Збій імпорту, стану чи коміту одного джерела так само: його транзакцію відкочено,
+        у стан іде `invalid` з нульовими лічильниками; збій читання профілів цілі — те саме для всіх
+        її підписок. Джерело, видалене посеред прогону, пропускається. Прогін, що вже йде в
         іншому процесі, нічого не робить (`locked`). Після прогону всі запити «оновити зараз»,
         що чекали, позначені виконаними."""
         # Лок транзакційний: тримає ця транзакція, яка нічого не пише, до кінця прогону.
@@ -70,7 +72,14 @@ class SourceRunUseCases:
         subscriptions: Sequence[Subscription],
         report: RefreshReport,
     ) -> None:
-        profiles = [await guard.profiles.get(sub.user_id) for sub in subscriptions]
+        try:
+            profiles = await self._profiles_of(subscriptions)
+        except Exception:
+            # Профілі не прочитано: ціль не читається, усім її підписникам — стан збою.
+            report.targets += 1
+            for subscription in subscriptions:
+                await self._record_failure(subscription, report)
+            return
         postings, error = await self._read(target, _keep_for(profiles))
         report.targets += 1
         for subscription in subscriptions:
@@ -79,7 +88,35 @@ class SourceRunUseCases:
             except SourceGone:
                 # Видалено посеред прогону: його транзакція відкочена, решта йде далі.
                 continue
+            except Exception:
+                # Збій імпорту, збереження стану чи коміту одного джерела: його транзакцію
+                # відкочено, у стан іде `invalid` з нульовими лічильниками. Текст винятку
+                # не зберігається (як і в `_read`): він може містити шматок чужого вмісту.
+                await self._record_failure(subscription, report)
+                continue
             report.runs.append(SubscriptionRun(subscription, run))
+
+    async def _profiles_of(self, subscriptions: Sequence[Subscription]) -> list[Profile]:
+        """Профілі підписників цілі — окремою транзакцією: збій читання не псує лок прогону."""
+        async with self._unit_of_work() as uow:
+            return [await uow.profiles.get(sub.user_id) for sub in subscriptions]
+
+    async def _record_failure(
+        self, subscription: Subscription, report: RefreshReport
+    ) -> None:
+        """Стан збою джерела окремою транзакцією: код `invalid`, лічильники 0. Джерело видалили —
+        пропускається; не вдалося й це — стан лишається попереднім, прогін іде далі."""
+        run = SourceRun(self._clock.now(), ImportSummary(), FailureReason.INVALID)
+        try:
+            async with self._unit_of_work() as uow:
+                await uow.source_runs.save(subscription, run)
+                await uow.commit()
+        except SourceGone:
+            return
+        except Exception:
+            # Лишається попередній стан; збій усе одно потрапляє у звіт прогону (лог і лічильники).
+            pass
+        report.runs.append(SubscriptionRun(subscription, run))
 
     async def _import_one(
         self,
