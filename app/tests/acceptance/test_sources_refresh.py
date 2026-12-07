@@ -33,6 +33,7 @@ from domain.sources.run import RefreshReport, SourceRun, Subscription
 from domain.sources.target import SourceTarget
 from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.faulty_uow import Fault, Faults, faulty
 from tests.support.ids import SequentialIds
 from tests.support.source_db import SourceDb
 from tests.support.source_runs import ScriptedSource, registry
@@ -92,6 +93,7 @@ class World:
         # target.ref → (є стан «alpha», вакансій) на момент читання.
         self.seen: dict[str, tuple[bool, int]] = {}
         self.jobs = JobUseCases(uow_factory, clock, ids)
+        self.faults = Faults()
 
     def user(self, name: str) -> Actor:
         return self.actors[name]
@@ -102,7 +104,9 @@ class World:
             for kind, script in self.scripts.items()
             if kind not in self.without_adapter
         }
-        return SourceRunUseCases(self.uow_factory, sources, self.clock, self.ids)
+        return SourceRunUseCases(
+            faulty(self.uow_factory, self.faults), sources, self.clock, self.ids
+        )
 
     def subscribe(
         self, user: str, kind: str, ref: str, name: str, enabled: bool
@@ -314,6 +318,44 @@ def source_removed_mid_run(
     script.during[ref] = remove
 
 
+@bdd_given(rx(rf"^(?P<stage>імпорт|коміт) {SOURCE} у {USER} падає несподівано$"))
+def import_crashes(world: World, stage: str, kind: str, ref: str, user: str) -> None:
+    sub = world.find(user, kind, ref)
+    world.faults.sources[(sub.user_id, sub.kind, sub.ref)] = Fault(
+        "commit" if stage == "коміт" else "import"
+    )
+
+
+@bdd_given(rx(rf"^{USER} видаляє джерело {SOURCE} у момент збою його імпорту$"))
+def removed_when_import_crashes(world: World, user: str, kind: str, ref: str) -> None:
+    doomed = world.find(user, kind, ref)
+
+    async def remove() -> None:
+        await world.sources.adelete(doomed)
+        world.removed[(user, doomed.kind, doomed.ref)] = doomed
+
+    world.faults.sources[(doomed.user_id, doomed.kind, doomed.ref)] = Fault(
+        "import", remove
+    )
+
+
+@bdd_given(rx(rf"^читання профілю {USER} падає несподівано$"))
+def profile_read_crashes(world: World, user: str) -> None:
+    world.faults.profile_reads.add(world.user(user).user_id)
+
+
+@bdd_given(rx(rf"^{USER} запитав оновлення джерел$"))
+def requested_refresh(world: World, user: str) -> None:
+    async def request() -> None:
+        async with world.uow_factory() as uow:
+            await uow.source_refresh_requests.add(
+                world.user(user).user_id, world.clock.now()
+            )
+            await uow.commit()
+
+    world.portal.call(request)
+
+
 # --- прогін ---------------------------------------------------------------------------------
 
 
@@ -453,6 +495,13 @@ def seen_while_reading(
     jobs: str,
 ) -> None:
     assert world.seen.get(ref) == (True, int(jobs))
+
+
+@bdd_then(rx(r"^усі запити оновлення позначено виконаними$"))
+def requests_handled(world: World) -> None:
+    requests = world.sources.refresh_requests()
+    assert requests, "запитів оновлення нема"
+    assert all(handled is not None for handled in requests)
 
 
 @bdd_then(rx(rf"^у {USER} нема ні джерела, ні стану {SOURCE}$"))
