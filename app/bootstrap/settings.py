@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     prompts_dir: Path = Path(__file__).resolve().parents[1] / "prompts"
     # Теки з HTML-шаблонами; у образі її задає JOBOFFER_TEMPLATES_DIR.
     templates_dir: Path = Path(__file__).resolve().parents[1] / "templates"
+    # Файл з версією збірки (git-тег); у образі його пише Dockerfile, а JOBOFFER_VERSION_FILE вказує на нього.
+    # Без файлу версію дає `git describe` у його теці, а без git — `unknown`.
+    version_file: Path = Path(__file__).resolve().parents[1] / "VERSION"
     # Тека з PDF версій документів (`<id документа>.pdf`); у образі й compose — volume `/data/documents`.
     documents_dir: Path = Path("/data/documents")
     # Адреса вебу, з якої користувач відкриває PDF (`<адреса>/api/documents/<номер>/pdf`).

@@ -1,0 +1,1 @@
+Version of this joboffer agent build: a git tag such as v2.0.3, a git describe string (v2.0.3-4-gabc1234) for a build between tags, or unknown when the build carries no version. Use it to check which release is deployed.

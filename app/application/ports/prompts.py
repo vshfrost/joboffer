@@ -67,6 +67,7 @@ class PromptKey(StrEnum):
     MCP_TOOL_SAVE_ORIGINAL_CV = "mcp/tools/save_original_cv"
     MCP_TOOL_UPDATE_FACT = "mcp/tools/update_fact"
     MCP_TOOL_UPDATE_PROFILE = "mcp/tools/update_profile"
+    MCP_TOOL_VERSION = "mcp/tools/version"
     MAIL_REVIEW_RULES = "mail/review_rules"
     TRIAGE_RULES = "triage/rules"
     ONBOARDING_SETUP = "onboarding/setup"
