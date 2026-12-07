@@ -68,20 +68,20 @@
 
     Приклади:
       | інструмент | опис |
-      | mcp/tools/prepare_prep_topics | The analysed job's requirements and gaps, the user's existing prep topics and the rules for proposing new ones. Show the user the proposal, then call save_prep_topics. |
+      | mcp/tools/prepare_prep_topics | Use it after an analysis: the analysed job's requirements and gaps, the user's existing prep topics and the rules for proposing new ones. Propose topics for the job's gaps by the returned rules and show them to the user, then call save_prep_topics only with the topics they approve. |
       | mcp/tools/save_prep_topics | Save the topics the user approved and link them to the job. An existing slug updates that topic instead of creating a duplicate. One invalid topic rejects the whole call. |
       | mcp/tools/list_prep_topics | The user's interview-prep topics by priority (jobs that need them and their scores), with the closer deadline first among equals. |
-      | mcp/tools/prepare_interview_kit | Everything needed for an interview kit for a job: its text (untrusted), the analysis, the user's prep topics for it, their confirmed facts, the kit rules and the previous version. Then call save_interview_kit. |
-      | mcp/tools/save_interview_kit | Save a new version of the job's interview kit: 5–20 likely questions, 3–6 STAR stories each citing confirmed facts, 3–8 questions for the company. Rejected: fix the listed problem and call again. |
+      | mcp/tools/prepare_interview_kit | Everything needed for an interview kit for a job: its text (untrusted), the analysis, the user's prep topics for it, their confirmed facts, the kit rules and the previous version. Write likely questions, STAR stories citing the confirmed facts in fact_ids and questions for the company by the returned rules, then call save_interview_kit. |
+      | mcp/tools/save_interview_kit | Save a new version of the job's interview kit: 5–20 likely questions, 3–6 STAR stories each citing confirmed facts, 3–8 questions for the company. Rejected: fix the listed problem and call again. Then show the user the kit. |
       | mcp/tools/prepare_topic_plan | A topic with its jobs, gaps and current plan, plus the rules for writing the plan. Show the user the plan, then call save_topic_plan. |
       | mcp/tools/save_topic_plan | Save the plan the user agreed to: replaces the pending steps, done steps stay first. One invalid step rejects the whole call. |
-      | mcp/tools/get_topic | A topic with its plan, progress and the next pending step — start a study session from here. |
+      | mcp/tools/get_topic | A topic with its plan, progress and the next pending step — start a study session from here: guide the user through the next pending step in the user's language, then call complete_step with their note once they say it is done. |
       | mcp/tools/complete_step | Mark a step done when the user says they finished it; note: what they did or learned (a repo link for practice). Calling again keeps the date and replaces a non-empty note. |
       | mcp/tools/set_topic_ready | Only when the user says the topic is ready for interviews; ready=false takes it back. |
-      | mcp/tools/prepare_questions | A topic with its plan and the user's notes, its existing quiz questions and the rules for writing new ones. Then call save_questions. |
+      | mcp/tools/prepare_questions | A topic with its plan and the user's notes, its existing quiz questions and the rules for writing new ones. Write the questions by the returned rules, then call save_questions; keep the answer points hidden from the user. |
       | mcp/tools/save_questions | Add quiz questions to a topic (up to 20 per call); they are due for review right away. A question the topic already has is skipped. One invalid question rejects the whole call. |
-      | mcp/tools/due_questions | Quiz questions due for review today (Europe/Madrid), from all topics or one, and the rules for running the quiz. |
-      | mcp/tools/record_answer | Record the user's answer to a quiz question: grade 0–5 by the quiz rules, the user's answer verbatim and your feedback. Returns the question's new box and next review date. |
+      | mcp/tools/due_questions | Quiz questions due for review today (Europe/Madrid), from all topics or one, and the rules for running the quiz: ask one question at a time by the returned rules, then call record_answer after each answer. |
+      | mcp/tools/record_answer | Record the user's answer to a quiz question, after each answer: grade 0–5 by the quiz rules, the user's answer verbatim and your feedback. Returns the question's new box and next review date. |
 
   Структура сценарію: Запит «<запит>» — переклад українського запиту англійською
     Якщо агент отримує промпт «<запит>»

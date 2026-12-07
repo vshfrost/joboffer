@@ -13,7 +13,9 @@ DOCUMENT_TOOL_TEXTS = {
         "the user's profile, their confirmed facts, the CV rules and the current CV. "
         "Write it, call check_cv until it passes, then call save_cv once. Before writing, "
         "tell the user the ceiling: the most keyword coverage the confirmed facts allow "
-        "and, if it is below 90, the keywords without a fact."
+        "and, if it is below 90, the keywords without a fact. Every line of the CV cites "
+        "in fact_ids the confirmed facts behind it. Before saving, offer the user a "
+        "header photo from the brief (or none)."
     ),
     "check_cv": (
         "Check a CV for a job exactly as save_cv will, saving nothing: no version, no "
@@ -40,11 +42,13 @@ DOCUMENT_TOOL_TEXTS = {
         "item is not an issue: explain it to the user or fix the CV, never invent a fact."
     ),
     "save_cv": (
-        "Save the CV for a job and render its PDF, once, after check_cv has passed. The "
-        "server repeats the same checks and refuses the whole save on any issue: nothing "
-        "is saved, so fix it and call again. A successful save replaces the previous CV "
-        "of this job (its PDF and download links are deleted); the cover letter and "
-        "other jobs stay. Give the user the pdf_url."
+        "Save the CV for a job and render its PDF, once, after check_cv has passed: never "
+        "save a draft or save twice. Pass the photo_id the user picked (null: no photo); "
+        "the user's name and contacts come from the profile. The server repeats the same "
+        "checks and refuses the whole save on any issue: nothing is saved, so fix it and "
+        "call again. A successful save replaces the previous CV of this job (its PDF and "
+        "download links are deleted); the cover letter and other jobs stay. Give the "
+        "user the pdf_url."
     ),
     "prepare_cover_letter": (
         "Everything needed to write a cover letter for a job: its text (untrusted), the "
@@ -66,11 +70,12 @@ DOCUMENT_TOOL_TEXTS = {
     ),
     "save_cover_letter": (
         "Save the cover letter for a job and render its PDF, once, after "
-        "check_cover_letter has passed. The server repeats the same checks and refuses "
-        "the whole save on any issue: nothing is saved, so fix it and call again. A "
-        "successful save replaces the previous cover letter of this job (its PDF and "
-        "download links are deleted); the CV and other jobs stay. Give the user the "
-        "pdf_url."
+        "check_cover_letter has passed: never save a draft or save twice; pass the same "
+        "text and fact_ids as the passing check. The server repeats the same checks and "
+        "refuses the whole save on any issue: nothing is saved, so fix it and call "
+        "again. A successful save replaces the previous cover letter of this job (its "
+        "PDF and download links are deleted); the CV and other jobs stay. Give the user "
+        "the pdf_url."
     ),
     "list_documents": (
         "Saved CV and cover letter versions for a job with their content and PDF links, "
