@@ -34,12 +34,17 @@ COPY --from=build /opt/venv /opt/venv
 COPY app/prompts /app/prompts
 # HTML-шаблони (логін-гейт агента, PDF документів) — так само файли поруч із venv.
 COPY app/templates /app/templates
+# Версія збірки (git-тег) — файл поруч із промптами: в образі нема .git, тож агент читає її звідси.
+# Лише після COPY, щоб інша версія не скидала кеш попередніх шарів.
+ARG VERSION=unknown
+RUN printf '%s\n' "$VERSION" > /app/VERSION
 # XDG_CACHE_HOME: у системного користувача без домашньої теки fontconfig інакше не має де кешувати шрифти.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     JOBOFFER_PROMPTS_DIR=/app/prompts \
     JOBOFFER_TEMPLATES_DIR=/app/templates \
+    JOBOFFER_VERSION_FILE=/app/VERSION \
     JOBOFFER_DOCUMENTS_DIR=/data/documents \
     XDG_CACHE_HOME=/tmp
 USER joboffer

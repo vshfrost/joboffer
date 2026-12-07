@@ -1,0 +1,35 @@
+# Після кожного мержу в main ставить тег vX.Y.(Z+1) від найбільшого тега формату vX.Y.Z (scripts/next-tag.sh).
+# Перший тег (v2.0.0) і зміну мажорної чи середньої частини ставить власник вручну: docs/deploy.md.
+name: Release tag
+
+on:
+  push:
+    branches: [main]
+
+# Теги — запис у репо; решта прав не потрібна.
+permissions:
+  contents: write
+
+# Один прогін за раз і без скасування: два мержі поспіль не мають отримати той самий номер.
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Закріплено за SHA, як у ci.yml. fetch-depth: 0 — усі теги потрібні, щоб знайти найбільший.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Push the next tag
+        run: |
+          tag="$(scripts/next-tag.sh)"
+          if [ -z "$tag" ]; then
+            echo "Тег не потрібен: нема тегів vX.Y.Z або HEAD уже має тег."
+            exit 0
+          fi
+          git tag "$tag"
+          git push origin "refs/tags/$tag"

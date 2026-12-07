@@ -22,6 +22,14 @@ x-prod-env: &prod-env
   JOBOFFER_GOOGLE_REDIRECT_URI: ${JOBOFFER_GOOGLE_REDIRECT_URI:-}
   JOBOFFER_AUTH_STATE_SECRET: ${JOBOFFER_AUTH_STATE_SECRET:-}
 
+# Збірка образу app (його ж мають agent, sources, triage і mailsync): версія — у файл VERSION образу.
+# Без JOBOFFER_VERSION (її задає деплой із `git describe --tags`) версія `unknown`.
+x-app-build: &app-build
+  context: ..
+  dockerfile: infra/docker/app.Dockerfile
+  args:
+    VERSION: ${JOBOFFER_VERSION:-unknown}
+
 services:
   postgres:
     image: postgres:18.6-trixie
@@ -40,9 +48,7 @@ services:
       retries: 20
 
   app:
-    build:
-      context: ..
-      dockerfile: infra/docker/app.Dockerfile
+    build: *app-build
     image: joboffer-app:prod
     restart: unless-stopped
     mem_limit: 768m
@@ -70,9 +76,7 @@ services:
 
   # Агент (MCP + OAuth): окремий процес на тому ж образі. Міграції застосовує `app`, тож чекаємо на нього.
   agent:
-    build:
-      context: ..
-      dockerfile: infra/docker/app.Dockerfile
+    build: *app-build
     image: joboffer-app:prod
     restart: unless-stopped
     mem_limit: 1g
@@ -127,9 +131,7 @@ services:
   #   docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env run --rm sources
   sources:
     profiles: ["sources"]
-    build:
-      context: ..
-      dockerfile: infra/docker/app.Dockerfile
+    build: *app-build
     image: joboffer-app:prod
     command: ["python", "-m", "bootstrap.refresh_sources"]
     restart: "no"
@@ -146,9 +148,7 @@ services:
   #   docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile triage run --rm triage python -m bootstrap.auto_triage --report
   triage:
     profiles: ["triage"]
-    build:
-      context: ..
-      dockerfile: infra/docker/app.Dockerfile
+    build: *app-build
     image: joboffer-app:prod
     command: ["python", "-m", "bootstrap.auto_triage"]
     restart: "no"
@@ -166,9 +166,7 @@ services:
   #   docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile mail run --rm mailsync
   mailsync:
     profiles: ["mail"]
-    build:
-      context: ..
-      dockerfile: infra/docker/app.Dockerfile
+    build: *app-build
     image: joboffer-app:prod
     command: ["python", "-m", "bootstrap.sync_mail"]
     restart: "no"
