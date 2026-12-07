@@ -19,21 +19,25 @@ app/bootstrap/       єдине місце, де все з'єднується (s
 ```
 app/tests/
   unit/          domain без IO (детермінований час і ID, заборона мережі й файлів); поведінку use case-ів описують сценарії в acceptance/, не unit-тести
-  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч; без мережі й файлів, але з Postgres там, де кроки просять фікстуру `uow_factory`
+  acceptance/    BDD: features/*.feature (# language: uk) + кроки поруч; без мережі й файлів, база — справжній Postgres через фікстуру `uow_factory`
   composition/   публічний API Settings (prod-гард, сесії)
   contracts/     адаптери й текстові артефакти без БД: Gmail, PDF, джерела, промпти, шаблони, compose і Caddyfile
   integration/   справжні зовнішні сервіси: Postgres через testcontainers (репозиторії, міграції)
   transport/     HTTP і MCP лише як транспорт, на тому ж Postgres: таблиця «кожен маршрут вимагає сесію і CSRF», таблиця «помилка → статус і код»,
                  чужий об'єкт → 404, по одному щасливому запиту на маршрут і на MCP-інструмент, знімок схем тулів
-  support/       in-memory адаптери й фікстури для core-тестів; `postgres.py` — Postgres на воркер xdist
+  support/       фейки зовнішніх сервісів (скринька Gmail, відправник, PDF, мережа джерел), помічники сценаріїв, фікстури; `postgres.py` — Postgres на воркер xdist
 ```
 
-Сценарії на Postgres (identity, sessions, signup, signup_invites, google_login, oauth, onboarding, profile, jobs, facts, gaps, analysis, triage,
-applications, documents, photos, scenarios, full_flow) беруть
-`UnitOfWorkFactory` з фікстури `uow_factory` (`tests/acceptance/conftest.py`): перед сценарієм усі таблиці порожні (один
-`TRUNCATE … CASCADE`), заборона IO знята лише для з'єднання з цією базою. Решта сценаріїв ще на in-memory адаптерах
-(`tests/support/<контекст>.py`) і переходять по контекстах. Нова поведінка репозиторію чи API — рядок сценарію, а не тест у `integration/` чи `transport/`.
+Усі сценарії працюють на Postgres: вони беруть `UnitOfWorkFactory` з фікстури `uow_factory` (`tests/support/uow_fixtures.py`,
+підключена в `acceptance/conftest.py` і `contracts/conftest.py`): перед тестом усі таблиці порожні (`DELETE FROM users` каскадом
+і `TRUNCATE … CASCADE` для таблиць поза каскадом), заборона IO знята лише для з'єднання з цією базою. In-memory адаптерів сховищ
+нема: дані сценарію лежать у базі, зовнішні сервіси замінюють фейки з `tests/support/`. Нова поведінка репозиторію чи API — рядок
+сценарію, а не тест у `integration/` чи `transport/`. Користувач-власник даних створюється кроком через `create_user`
+(`tests/support/users.py`).
 Щоб побачити, що лежить у базі (кількість рядків, дайджести), крок бере фікстуру `db` (`tests/support/database.py`).
+Номери, які рахує сама база (`identity`: листи, відповіді), глобальні; сценарій, що пише їх у тексті, перед стартом скидає лічильник
+(`ALTER TABLE … ALTER COLUMN id RESTART`). Лок, який тримає «інший процес» (advisory lock синку), — окрема транзакція,
+відкрита до кінця сценарію.
 
 Кроки pytest-bdd синхронні; async use case викликається через фікстуру `portal`:
 `portal.call(use_case, command)`.
@@ -60,7 +64,6 @@ app/application/ports/<контекст>.py       репозиторій і unit
 app/application/<контекст>/use_cases.py   єдине місце правил
 app/infrastructure/db/<контекст>/         таблиця й репозиторій
 app/infrastructure/http/<контекст>.py     запит → команда → use case → відповідь
-app/tests/support/<контекст>.py           in-memory адаптери для сценаріїв, які ще не на Postgres
 app/tests/acceptance/features/            правила (BDD, `# language: uk`)
 ```
 

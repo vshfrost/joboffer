@@ -1,7 +1,7 @@
 """Кроки для features/sources_filtered.feature: вакансії з джерел, які вже не проходять фільтр профілю, і
-приховування вибраних. Use cases й in-memory адаптери, без мережі й бази.
+приховування вибраних. Use cases і справжній Postgres сценарію, без мережі.
 
-Вакансії «у мене» / «у "Наталя"» створюються напряму в сховищі з джерелом, локацією й текстом, які задає сценарій;
+Вакансії «у мене» / «у "Наталя"» записуються напряму в базу з джерелом, локацією й текстом, які задає сценарій;
 вакансія в кроках названа своєю назвою (вона унікальна в сценарії). Профіль збирається кроками «у моєму
 профілі …». Що користувач бачив у списку, запам'ятовується: «ховаю усе, що бачив» повторює вибір з екрана
 вже після змін. Помилки use case лягають у `world.error`."""
@@ -19,18 +19,16 @@ from pytest_bdd import given as bdd_given
 from pytest_bdd import parsers, scenarios
 from pytest_bdd import then as bdd_then
 from pytest_bdd import when as bdd_when
+from sqlalchemy import text
 
 from application.contracts.actor import Actor, Channel, Scope
 from application.contracts.sources import SourcesOverview
 from application.jobs.use_cases import JobUseCases
 from application.sources.filtered import FilteredJobUseCases
 from application.sources.overview import SourceOverviewUseCases
-from domain.analysis.analysis import Analysis, JobAnalysis
-from domain.applications.application import (
-    Application,
-    ApplicationChannel,
-    ApplicationStatus,
-)
+from domain.analysis.analysis import JobAnalysis
+from domain.analysis.ids import AnalysisId
+from domain.applications.application import ApplicationChannel, NewApplication
 from domain.identity.ids import UserId
 from domain.jobs.ids import JobId
 from domain.jobs.job import Job, NewJob
@@ -39,11 +37,10 @@ from domain.profile.modes import WorkMode
 from domain.profile.profile import Profile
 from domain.shared.errors import DomainError, InvalidValue
 from domain.sources.filtered import FilteredJob
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.jobs import InMemoryJobUnitOfWork
-from tests.support.source_overview import InMemorySourceOverviewUnitOfWork
-from tests.support.source_runs import SourceRunStore
+from tests.support.users import create_user
 
 scenarios("features/sources_filtered.feature")
 
@@ -63,21 +60,19 @@ def listed(text: str) -> tuple[str, ...]:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = SourceRunStore()
-        self.overview = SourceOverviewUseCases(
-            lambda: InMemorySourceOverviewUnitOfWork(self.store), clock
-        )
-        self.filtered = FilteredJobUseCases(
-            lambda: InMemorySourceOverviewUnitOfWork(self.store), clock
-        )
-        self.jobs = JobUseCases(
-            lambda: InMemoryJobUnitOfWork(self.store.jobs), clock, ids
-        )
+        self.uow_factory = uow_factory
+        self.overview = SourceOverviewUseCases(uow_factory, clock)
+        self.filtered = FilteredJobUseCases(uow_factory, clock)
+        self.jobs = JobUseCases(uow_factory, clock, ids)
         self.actors: dict[str, Actor] = {}
         self.me = ""
         self.created = 0
@@ -90,24 +85,37 @@ class World:
         return self.actors[name or self.me]
 
     def profile(self, name: str | None = None) -> Profile:
-        return self.store.profiles.get(self.actor(name).user_id, Profile())
+        user_id = self.actor(name).user_id
+
+        async def read() -> Profile:
+            async with self.uow_factory() as uow:
+                return await uow.profiles.get(user_id)
+
+        return self.portal.call(read)
 
     def change_profile(self, profile: Profile, name: str | None = None) -> None:
-        self.store.profiles[self.actor(name).user_id] = profile
+        user_id = self.actor(name).user_id
+
+        async def save() -> None:
+            async with self.uow_factory() as uow:
+                await uow.profiles.replace(user_id, profile, self.clock.now())
+                await uow.commit()
+
+        self.portal.call(save)
 
     def seed_job(
         self, user: str, title: str, source: str, fields: str, company: str | None
     ) -> None:
         values = {
             "компанією": company,
-            "з текстом": "Опис вакансії.",
+            "з текстом": f"Опис вакансії «{title}».",
             "з локацією": None,
         } | dict(FIELD.findall(fields))
         self.created += 1
         owner = self.actor(user).user_id
 
         async def seed() -> None:
-            async with InMemoryJobUnitOfWork(self.store.jobs) as uow:
+            async with self.uow_factory() as uow:
                 await uow.jobs.add(
                     owner,
                     JobId(self.ids.new()),
@@ -127,11 +135,22 @@ class World:
 
     def job_of(self, title: str, user: str | None = None) -> Job:
         owner = self.actor(user).user_id
-        found = [
-            job
-            for (who, _), job in self.store.jobs.jobs.items()
-            if who == owner and job.title == title
-        ]
+
+        async def read() -> list[Job]:
+            async with self.uow_factory() as uow:
+                numbers = await uow.session.execute(
+                    text(
+                        "SELECT job_number FROM jobs WHERE user_id = :u AND title = :t"
+                    ),
+                    {"u": owner.value, "t": title},
+                )
+                return [
+                    job
+                    for number in numbers.scalars().all()
+                    if (job := await uow.jobs.get(owner, number)) is not None
+                ]
+
+        found = self.portal.call(read)
         assert len(found) == 1, f"у вакансіях «{title}»: {len(found)}"
         return found[0]
 
@@ -157,8 +176,13 @@ class World:
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def succeeded(step: Step) -> Step:
@@ -179,8 +203,10 @@ def succeeded(step: Step) -> Step:
 @bdd_given(rx(r'^є користувачі "(?P<first>[^"]*)" та "(?P<second>[^"]*)"$'))
 def users(world: World, first: str, second: str) -> None:
     for name in (first, second):
+        user_id = UserId(world.ids.new())
+        create_user(world.portal, world.uow_factory, user_id, name, world.clock.now())
         world.actors[name] = Actor(
-            user_id=UserId(world.ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
@@ -270,25 +296,38 @@ def hide_as_not_interested(world: World, title: str, reason: str) -> None:
 
 @bdd_given(rx(r'^вакансія "(?P<title>[^"]*)" проаналізована$'))
 def analysed(world: World, title: str) -> None:
-    number = world.number_of(title)
-    world.store.jobs.analyses[(world.actor().user_id, number)] = Analysis(
-        number, JobAnalysis(score=50, summary="Підходить"), (), world.clock.now()
-    )
+    job = world.job_of(title)
+    owner = world.actor().user_id
+
+    async def save() -> None:
+        async with world.uow_factory() as uow:
+            await uow.analyses.save(
+                owner,
+                AnalysisId(world.ids.new()),
+                job.id,
+                JobAnalysis(score=50, summary="Підходить"),
+                (),
+                world.clock.now(),
+            )
+            await uow.commit()
+
+    world.portal.call(save)
 
 
 @bdd_given(rx(r'^я подався на вакансію "(?P<title>[^"]*)"$'))
 def applied(world: World, title: str) -> None:
     number = world.number_of(title)
-    world.store.jobs.applications[(world.actor().user_id, number)] = Application(
-        job_number=number,
-        status=ApplicationStatus.APPLIED,
-        applied_on=date(2026, 1, 1),
-        channel=ApplicationChannel.EMAIL,
-        ats=None,
-        company_domains=(),
-        company_emails=(),
-        status_changed_at=world.clock.now(),
-    )
+    owner = world.actor().user_id
+
+    async def save() -> None:
+        async with world.uow_factory() as uow:
+            details = NewApplication(
+                applied_on=date(2026, 1, 1), channel=ApplicationChannel.EMAIL
+            )
+            await uow.applications.save(owner, number, details, world.clock.now())
+            await uow.commit()
+
+    world.portal.call(save)
 
 
 # --- дії --------------------------------------------------------------------------------------

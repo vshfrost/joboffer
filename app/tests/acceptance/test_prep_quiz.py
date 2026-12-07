@@ -29,11 +29,11 @@ from application.contracts.quiz import (
 from application.ports.prompts import PromptKey
 from application.prep.quiz import QuizUseCases
 from domain.prep.quiz import PastAnswer
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.acceptance.test_prep_topics import World as TopicsWorld
 from tests.acceptance.test_prep_topics import action, item, rx, text, words
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.quiz import InMemoryQuizUnitOfWork, QuizStore
 
 scenarios("features/prep_quiz.feature")
 
@@ -53,18 +53,14 @@ class QuizPrompts:
 
 class World(TopicsWorld):
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
-        super().__init__(portal, clock, ids)
-        self.quiz_store = QuizStore.empty()
-        self.quiz = QuizUseCases(
-            lambda: InMemoryQuizUnitOfWork(
-                self.jobs_store, self.prep_store, self.quiz_store
-            ),
-            clock,
-            ids,
-            QuizPrompts(),
-        )
+        super().__init__(portal, clock, ids, uow_factory)
+        self.quiz = QuizUseCases(uow_factory, clock, ids, QuizPrompts())
         self.questions_brief: QuestionsBriefData | None = None
         self.saved_questions: SavedQuestionsData | None = None
         self.due: DueQuizData | None = None
@@ -95,9 +91,7 @@ class World(TopicsWorld):
 
     def history(self, number: int) -> list[PastAnswer]:
         async def read() -> list[PastAnswer]:
-            async with InMemoryQuizUnitOfWork(
-                self.jobs_store, self.prep_store, self.quiz_store
-            ) as uow:
+            async with self.uow_factory() as uow:
                 return await uow.prep_questions.answers(self.actor.user_id, number)
 
         history: list[PastAnswer] = self.portal.call(read)
@@ -116,8 +110,13 @@ class World(TopicsWorld):
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def question_input(question: str, points: str | None = None) -> QuestionInput:
@@ -152,9 +151,7 @@ def analysed_job(
     world: World, title: str, company: str | None, score: str, gaps: str | None
 ) -> None:
     world.add_job(title, company or "")
-    number = len(
-        [key for key in world.jobs_store.jobs if key[0] == world.actor.user_id]
-    )
+    number = world.job_count()
     world.analyse(number, int(score), words(gaps or ""))
 
 

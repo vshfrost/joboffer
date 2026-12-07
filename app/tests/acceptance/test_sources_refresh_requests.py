@@ -1,8 +1,8 @@
 """Кроки для features/sources_refresh_requests.feature: «Оновити зараз» — ліміт запитів на користувача,
-рядки в черзі, які позначає прогін, і стан у списку джерел. Use cases й in-memory адаптери, без мережі й бази.
+рядки в черзі, які позначає прогін, і стан у списку джерел. Use cases і справжній Postgres сценарію, без мережі.
 
-Джерела «у мене» / «у "Наталя"» задаються напряму в сховищі; прогін — справжній `SourceRunUseCases` на тому ж
-сховищі (адаптери-сценарії віддають порожні списки). Час стоїть на 2026-01-01 09:00 UTC (10:00 у Мадриді),
+Джерела «у мене» / «у "Наталя"» записуються напряму в базу; прогін — справжній `SourceRunUseCases` на тій самій
+базі (адаптери-сценарії віддають порожні списки). Час стоїть на 2026-01-01 09:00 UTC (10:00 у Мадриді),
 доки сценарій його не посуне. Помилки use case лягають у `world.error`, а не валять крок."""
 
 import functools
@@ -28,14 +28,12 @@ from domain.sources.ids import SourceId
 from domain.sources.kinds import FeedSource, Platform, SourceKind
 from domain.sources.refresh_requests import MANUAL_REFRESH_LIMIT, RefreshLimit
 from domain.sources.run import Subscription
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.source_overview import InMemorySourceOverviewUnitOfWork
-from tests.support.source_runs import (
-    InMemorySourceRunUnitOfWork,
-    SourceRunStore,
-    registry,
-)
+from tests.support.source_db import SourceDb
+from tests.support.source_runs import registry
+from tests.support.users import create_user
 
 scenarios("features/sources_refresh_requests.feature")
 
@@ -64,24 +62,25 @@ def madrid(moment: Any) -> str:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
-        self.store = SourceRunStore()
-        self.overview = SourceOverviewUseCases(
-            lambda: InMemorySourceOverviewUnitOfWork(self.store), clock
-        )
+        self.uow_factory = uow_factory
+        self.sources = SourceDb(portal, uow_factory)
+        self.overview = SourceOverviewUseCases(uow_factory, clock)
         self.runs = SourceRunUseCases(
-            lambda: InMemorySourceRunUnitOfWork(self.store),
-            registry(KINDS.values(), []),
-            clock,
-            ids,
+            uow_factory, registry(KINDS.values(), []), clock, ids
         )
         self.actors: dict[str, Actor] = {}
         self.me = ""
         self.known: dict[tuple[str, SourceKind, str], SourceId] = {}
+        self.subscriptions: dict[SourceId, Subscription] = {}
         self.error: DomainError | None = None
         self.state: RefreshState | None = None
 
@@ -99,20 +98,26 @@ class World:
             ref=ref,
             name=name,
         )
-        self.store.subscriptions[sub.id] = (sub, enabled)
+        self.sources.add(sub, enabled)
         self.known[(user, sub.kind, ref)] = sub.id
+        self.subscriptions[sub.id] = sub
 
     def requests(self, *, handled: bool) -> int:
         return sum(
             1
-            for _, _, done in self.store.refresh_requests
+            for done in self.sources.refresh_requests()
             if (done is not None) == handled
         )
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def action(pattern: str) -> Callable[[Step], Step]:
@@ -138,8 +143,10 @@ def action(pattern: str) -> Callable[[Step], Step]:
 @bdd_given(rx(r'^є користувачі "(?P<first>[^"]*)" та "(?P<second>[^"]*)"$'))
 def users(world: World, first: str, second: str) -> None:
     for name in (first, second):
+        user_id = UserId(world.ids.new())
+        create_user(world.portal, world.uow_factory, user_id, name, world.clock.now())
         world.actors[name] = Actor(
-            user_id=UserId(world.ids.new()),
+            user_id=user_id,
             channel=Channel.WEB,
             client_id="web",
             grant_id=None,
@@ -180,8 +187,7 @@ def has_feed(world: World, user: str | None, kind: str, ref: str) -> None:
 @bdd_given(rx(rf"^(?:компанія|стрічка) {SOURCE} вимкнена$"))
 def source_disabled(world: World, kind: str, ref: str) -> None:
     sub_id = world.known[(world.me, KINDS[kind], ref)]
-    sub, _ = world.store.subscriptions[sub_id]
-    world.store.subscriptions[sub_id] = (sub, False)
+    world.sources.disable(world.subscriptions[sub_id])
 
 
 @bdd_given(rx(r"^минає (?P<minutes>\d+) хв\.$"))

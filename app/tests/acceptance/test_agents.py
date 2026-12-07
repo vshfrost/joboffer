@@ -1,5 +1,5 @@
 """Кроки для features/agents_classification.feature і features/agents_list.feature: вид агента
-за DCR-клієнтом (чиста функція) і список підключених агентів (use case + in-memory адаптер).
+за DCR-клієнтом (чиста функція) і список підключених агентів (use case + Postgres).
 
 Позначки в таблицях: [BS] — зворотний слеш, [SP] — пробіл; «-» — без адрес."""
 
@@ -17,9 +17,11 @@ from domain.agents.classification import NAME_LIMIT, classify_agent
 from domain.agents.ids import AgentId
 from domain.identity.ids import GrantId, UserId
 from domain.oauth.ids import ClientId
-from tests.support.agents import AgentStore, InMemoryAgentsUnitOfWork
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.support.clock import FakeClock
+from tests.support.database import Database
 from tests.support.ids import SequentialIds
+from tests.support.users import create_user
 
 scenarios("features/agents_classification.feature", "features/agents_list.feature")
 
@@ -36,45 +38,89 @@ def decode(text: str) -> str:
 
 class World:
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
+        db: Database,
     ) -> None:
         self.portal = portal
         self.clock = clock
         self.ids = ids
+        self.uow_factory = uow_factory
+        self.db = db
         self.identity: AgentIdentity | None = None
-        self.store = AgentStore()
         self.users: dict[str, UserId] = {}
         self.me = ""
         self.listed: tuple[AgentData, ...] = ()
-        self.agents = AgentUseCases(lambda: InMemoryAgentsUnitOfWork(self.store), clock)
+        self.agents = AgentUseCases(uow_factory, clock)
 
     def user(self, name: str) -> UserId:
         if name not in self.users:
-            self.users[name] = UserId(self.ids.new())
+            user_id = UserId(self.ids.new())
+            create_user(self.portal, self.uow_factory, user_id, name, self.clock.now())
+            self.users[name] = user_id
         return self.users[name]
 
     def connect(
         self, owner: str, name: str, kind: str, grant_minutes: int | None
     ) -> None:
+        """Агент із грантом, що діє `grant_minutes` хвилин (строк refresh-токена); None — грант відкликано."""
         now = self.clock.now()
+        user_id = self.user(owner)
+        client_id = ClientId(self.ids.new())
+        grant_id = GrantId(self.ids.new())
         agent = UserAgent(
             id=AgentId(self.ids.new()),
-            user_id=self.user(owner),
-            client_id=ClientId(self.ids.new()),
-            grant_id=None if grant_minutes is None else GrantId(self.ids.new()),
+            user_id=user_id,
+            client_id=client_id,
+            grant_id=grant_id,
             kind=AgentKind(kind),
             name=name,
             created_at=now,
         )
-        expires = (
-            None if grant_minutes is None else now + timedelta(minutes=grant_minutes)
+        revoked = grant_minutes is None
+        expires = now + timedelta(minutes=0 if grant_minutes is None else grant_minutes)
+        self.db.execute(
+            "INSERT INTO oauth_clients (id, redirect_uris, registration) "
+            "VALUES (:client, '[]', '{}')",
+            client=client_id.value,
         )
-        self.store.agents.append((agent, expires))
+        self.db.execute(
+            "INSERT INTO oauth_grants (id, user_id, client_id, resource, created_at, revoked_at) "
+            "VALUES (:grant, :user, :client, 'mcp', :now, :revoked)",
+            grant=grant_id.value,
+            user=user_id.value,
+            client=client_id.value,
+            now=now,
+            revoked=now if revoked else None,
+        )
+        self.db.execute(
+            "INSERT INTO oauth_tokens (digest, grant_id, kind, expires_at) "
+            "VALUES (:digest, :grant, 'refresh', :expires)",
+            digest=f"{grant_id.value.int:064x}",
+            grant=grant_id.value,
+            expires=expires,
+        )
+
+        async def save() -> None:
+            async with self.uow_factory() as uow:
+                await uow.user_agents.upsert(agent)
+                await uow.commit()
+
+        self.portal.call(save)
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+    db: Database,
+) -> World:
+    return World(portal, clock, ids, uow_factory, db)
 
 
 # --- класифікація ------------------------------------------------------------------------------

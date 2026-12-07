@@ -30,11 +30,11 @@ from application.ports.prompts import PromptKey
 from application.prep.use_cases import PrepUseCases
 from domain.shared.errors import DomainError
 from domain.shared.local_time import local_day
+from infrastructure.db.unit_of_work import UnitOfWorkFactory
 from tests.acceptance.test_prep_topics import World as TopicsWorld
 from tests.acceptance.test_prep_topics import action, item, rx, text, words
 from tests.support.clock import FakeClock
 from tests.support.ids import SequentialIds
-from tests.support.prep import InMemoryPrepUnitOfWork
 
 scenarios("features/prep_plan.feature")
 
@@ -51,15 +51,14 @@ class PlanPrompts:
 
 class World(TopicsWorld):
     def __init__(
-        self, portal: BlockingPortal, clock: FakeClock, ids: SequentialIds
+        self,
+        portal: BlockingPortal,
+        clock: FakeClock,
+        ids: SequentialIds,
+        uow_factory: UnitOfWorkFactory,
     ) -> None:
-        super().__init__(portal, clock, ids)
-        self.prep = PrepUseCases(
-            lambda: InMemoryPrepUnitOfWork(self.jobs_store, self.prep_store),
-            clock,
-            ids,
-            PlanPrompts(),
-        )
+        super().__init__(portal, clock, ids, uow_factory)
+        self.prep = PrepUseCases(uow_factory, clock, ids, PlanPrompts())
         self.plan_brief: PlanBriefData | None = None
         self.shown: TopicDetailData | None = None
         self.returned: TopicDetailData | None = None
@@ -94,8 +93,13 @@ class World(TopicsWorld):
 
 
 @pytest.fixture
-def world(portal: BlockingPortal, clock: FakeClock, ids: SequentialIds) -> World:
-    return World(portal, clock, ids)
+def world(
+    portal: BlockingPortal,
+    clock: FakeClock,
+    ids: SequentialIds,
+    uow_factory: UnitOfWorkFactory,
+) -> World:
+    return World(portal, clock, ids, uow_factory)
 
 
 def plan_steps(
@@ -182,9 +186,7 @@ def analysed_job(
     world: World, title: str, company: str | None, score: str, gaps: str | None
 ) -> None:
     world.add_job(title, company or "")
-    number = len(
-        [key for key in world.jobs_store.jobs if key[0] == world.actor.user_id]
-    )
+    number = world.job_count()
     world.analyse(number, int(score), words(gaps or ""))
 
 
