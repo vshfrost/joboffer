@@ -311,6 +311,7 @@ CASES = (
     Case("list_documents", {"job_id": 1}, ("cv",)),
     Case("get_document_download", {"document_id": 1}, ("cv",)),
     Case("list_photos", {}, ("photo",)),
+    Case("version"),
 )
 EXTRA_SETUP: dict[str, list[Step]] = {
     "original": [("save_original_cv", {"text": "Мій CV", "file_name": "cv.txt"})],

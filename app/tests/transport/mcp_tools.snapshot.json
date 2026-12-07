@@ -13544,5 +13544,36 @@
       "idempotent_hint": true,
       "open_world_hint": false
     }
+  },
+  {
+    "name": "version",
+    "description": "Version of this joboffer agent build: a git tag such as v2.0.3, a git describe string (v2.0.3-4-gabc1234) for a build between tags, or unknown when the build carries no version. Use it to check which release is deployed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "title": "versionArguments"
+    },
+    "output_schema": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "VersionView",
+      "type": "object"
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "open_world_hint": false
+    }
   }
 ]

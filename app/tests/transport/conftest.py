@@ -60,6 +60,14 @@ def _documents_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JOBOFFER_DOCUMENTS_DIR", str(tmp_path / "documents"))
 
 
+@pytest.fixture(autouse=True)
+def _version_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Збірка агента несе версію у файлі VERSION (в образі його пише Dockerfile)."""
+    file = tmp_path / "VERSION"
+    file.write_text("v2.0.3\n", encoding="utf-8")
+    monkeypatch.setenv("JOBOFFER_VERSION_FILE", str(file))
+
+
 @pytest.fixture
 def web(engine: AsyncEngine, database_url: str) -> Iterator[WebFactory]:
     """Фабрика клієнтів застосунку; `mail_transport` та інші налаштування — аргументами."""

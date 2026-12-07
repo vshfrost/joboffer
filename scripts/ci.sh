@@ -169,6 +169,18 @@ assert (env["JOBOFFER_ENVIRONMENT"], env["JOBOFFER_COOKIE_SECURE"], env["JOBOFFE
 assert (env["JOBOFFER_CLIENT_IP_HEADER"], env["JOBOFFER_TRUSTED_PROXIES"]) == ("cf-connecting-ip", "1")
 '
 
+step "infra: прод-compose передає JOBOFFER_VERSION у build-arg VERSION усім сервісам з app.Dockerfile (без неї — unknown)"
+app_build_versions() {
+  docker compose --profile sources --profile mail --profile triage -f infra/compose.prod.yaml --env-file infra/.env.prod.example config --format json | python3 -c '
+import json, sys
+svc = json.load(sys.stdin)["services"]
+versions = {n: s["build"]["args"]["VERSION"] for n, s in svc.items() if s.get("build", {}).get("dockerfile") == "infra/docker/app.Dockerfile"}
+assert set(versions) == {"app", "agent", "sources", "triage", "mailsync"}, sorted(versions)
+print(*sorted(set(versions.values())))'
+}
+[[ "$(env -u JOBOFFER_VERSION bash -c "$(declare -f app_build_versions); app_build_versions")" == "unknown" ]] || { echo "без JOBOFFER_VERSION build-arg VERSION не unknown" >&2; exit 1; }
+[[ "$(JOBOFFER_VERSION=v9.9.9 app_build_versions)" == "v9.9.9" ]] || { echo "JOBOFFER_VERSION не потрапляє в build-arg VERSION" >&2; exit 1; }
+
 step "infra: mailsync — одноразовий сервіс синку пошти (профіль mail, лише gmail.env, без токена gmail.send)"
 # gmail.env у CI нема; compose різних версій по-різному віддає env_file у config (v2.38 на раннері прибирає його
 # навіть з --no-env-resolution), тому підставляємо існуючий тимчасовий файл із маркерною змінною і дивимось,

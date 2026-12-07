@@ -6,10 +6,32 @@
 без них compose не стартує, типових значень нема.
 
 ```bash
-docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env up -d --build
+JOBOFFER_VERSION=$(git describe --tags) docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env up -d --build
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env run --rm sources   # прогін джерел вакансій
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile mail run --rm mailsync   # синк пошти
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile triage run --rm triage   # тріаж за правилами без LLM
+```
+
+## Версія і теги
+
+Після кожного мержу в `main` workflow `release-tag.yml` ставить тег `vX.Y.(Z+1)` від найбільшого тега формату `vX.Y.Z`
+(`scripts/next-tag.sh`; `v2`, `foo`, `v2.0.0-rc1` ігнорує). Тегів `vX.Y.Z` ще нема або HEAD уже має такий тег — нового
+тега нема, тож перший тег власник ставить сам. Так само він піднімає мажорну чи середню частину:
+
+```bash
+git tag vX.Y.0 && git push origin vX.Y.0
+```
+
+Перед деплоєм: `git pull && git fetch --tags` (тег зʼявляється через хвилину після мержу). `JOBOFFER_VERSION` іде build-arg
+`VERSION` (типово `unknown`) у файл `/app/VERSION` образу всіх сервісів з `app.Dockerfile`; без неї compose валідний, але
+версія буде `unknown`. Агент MCP віддає версію в `serverInfo.version` і в read-only тулі `version`
+(`{"name": "joboffer", "version": "v2.0.3"}`; між тегами — `v2.0.3-4-gabc1234`). Без файлу `VERSION` (запуск із вихідників)
+це `git describe --tags --always`, без git — `unknown`.
+
+Звірити: найновіший тег на віддаленому репо має збігатися з тулом `version` задеплоєного агента:
+
+```bash
+git ls-remote --tags --sort=-v:refname <remote> 'v*' | head -1
 ```
 
 ## Сервіси
@@ -44,6 +66,7 @@ docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile
 | `JOBOFFER_GMAIL_CLIENT_ID`, `JOBOFFER_GMAIL_CLIENT_SECRET`, `JOBOFFER_GMAIL_SEND_REFRESH_TOKEN` | app | відправка листів (scope `gmail.send`); без токена реєстрація закрита |
 | `JOBOFFER_MAIL_SEND_DAILY_LIMIT` | app | типово 50 листів за 24 год |
 | `JOBOFFER_GMAIL_CLIENT_ID`, `JOBOFFER_GMAIL_CLIENT_SECRET`, `JOBOFFER_GMAIL_REFRESH_TOKEN` | mailsync | лише з `gmail.env` (scope `gmail.readonly`) |
+| `JOBOFFER_VERSION` | build-arg усіх сервісів з `app.Dockerfile` | необовʼязкова; версія збірки (`git describe --tags`), типово `unknown`; задається в команді деплою, не в `/etc/joboffer/env` |
 | `JOBOFFER_DOCUMENTS_HOST_DIR` | app, agent | тека PDF на хості (типово `/srv/joboffer/documents`) |
 | `JOBOFFER_GMAIL_ENV_FILE` | mailsync | шлях до файлу з кредами читання (типово `/etc/joboffer/gmail.env`) |
 

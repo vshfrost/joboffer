@@ -31,6 +31,7 @@ from infrastructure.mcp.prefix import StripPrefix
 from infrastructure.mcp.provider import JobofferOAuthProvider
 from infrastructure.mcp.registration_guard import RegistrationGuard
 from infrastructure.mcp.resource_guard import ResourceGuard
+from infrastructure.mcp.tools.version import SERVER_NAME
 
 GATE_STATE_COOKIE = "joboffer_gate_state"
 GATE_STATE_SALT = "agent-gate"
@@ -53,7 +54,8 @@ def create_agent_app(
         container.oauth, resource_url=config.agent_public_url
     )
     agent = MCPServer(
-        "joboffer",
+        SERVER_NAME,
+        version=container.version.read(),
         instructions=container.prompts.get(PromptKey.MCP_INSTRUCTIONS),
         auth_server_provider=provider,
         auth=AuthSettings(

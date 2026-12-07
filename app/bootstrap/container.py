@@ -34,6 +34,7 @@ from application.ports.documents import DocumentOutput
 from application.ports.legal import LegalDocuments
 from application.ports.prompts import Prompts
 from application.ports.templates import Templates
+from application.ports.version import VersionSource
 from application.prep.kit import InterviewKitUseCases
 from application.prep.quiz import QuizUseCases
 from application.prep.use_cases import PrepUseCases
@@ -76,6 +77,7 @@ from infrastructure.system import (
     SystemClock,
 )
 from infrastructure.templates.catalog import FileTemplates
+from infrastructure.version import BuildVersion
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +93,7 @@ class Container:
     auth: HttpAuth
     altcha: AltchaUseCases
     prompts: Prompts
+    version: VersionSource
     templates: Templates
     legal: LegalDocuments
     oauth: OAuthUseCases
@@ -204,6 +207,7 @@ def build_container(
             client_ip_header=settings.client_ip_header,
         ),
         prompts=prompts,
+        version=BuildVersion(settings.version_file),
         templates=templates,
         registration_open=settings.mail_sending_enabled,
         outgoing_mail=outgoing_mail,

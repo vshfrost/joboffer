@@ -23,6 +23,7 @@ from infrastructure.mcp.tools.replies import register_reply_tools
 from infrastructure.mcp.tools.scenarios import register_scenario_tools
 from infrastructure.mcp.tools.sources import register_source_tools
 from infrastructure.mcp.tools.triage import register_triage_tools
+from infrastructure.mcp.tools.version import register_version_tool
 
 
 def register_tools(agent: MCPServer, container: Container) -> None:
@@ -71,3 +72,4 @@ def register_tools(agent: MCPServer, container: Container) -> None:
     register_photo_tools(
         agent, container.photos, container.prompts, links.preview_url, links.upload_url
     )
+    register_version_tool(agent, container.version, container.prompts)
