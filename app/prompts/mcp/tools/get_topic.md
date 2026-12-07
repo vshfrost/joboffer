@@ -1,1 +1,1 @@
-A topic with its plan, progress and the next pending step — start a study session from here.
+A topic with its plan, progress and the next pending step — start a study session from here: guide the user through the next pending step in the user's language, then call complete_step with their note once they say it is done.

@@ -1,1 +1,1 @@
-Save the full text of the user's CV as read from the attached file (not a summary). Replaces the previously saved CV; facts are kept.
+Save the full text of the user's CV as read from the attached file (not a summary): when the user attaches their CV, read it in full and pass the complete text. Replaces the previously saved CV; facts are kept. Then split it into atomic facts and call save_facts.

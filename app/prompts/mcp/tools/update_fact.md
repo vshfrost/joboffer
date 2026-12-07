@@ -1,1 +1,1 @@
-Replace a fact's kind and text. The fact becomes unconfirmed until the user approves it again.
+Replace a fact's kind and text; use it to fix a fact the user does not approve as written. The fact becomes unconfirmed until the user approves it again.

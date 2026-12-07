@@ -1,1 +1,1 @@
-A topic with its plan and the user's notes, its existing quiz questions and the rules for writing new ones. Then call save_questions.
+A topic with its plan and the user's notes, its existing quiz questions and the rules for writing new ones. Write the questions by the returned rules, then call save_questions; keep the answer points hidden from the user.
