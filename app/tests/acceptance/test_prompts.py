@@ -123,6 +123,11 @@ def _single_line(seen: Seen) -> None:
     assert "\n" not in seen.text
 
 
+@then(parsers.re(r"промпт має не більше (?P<limit>\d+) символів$"))
+def _at_most(seen: Seen, limit: str) -> None:
+    assert len(seen.text) <= int(limit), len(seen.text)
+
+
 @then("промпт не називає власника сервісу")
 def _no_owner(seen: Seen) -> None:
     assert not OWNER.search(seen.text)

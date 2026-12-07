@@ -1,1 +1,1 @@
-Delete a fact for good.
+Delete a fact for good; use it for a fact the user does not approve.

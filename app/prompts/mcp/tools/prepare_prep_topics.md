@@ -1,1 +1,1 @@
-The analysed job's requirements and gaps, the user's existing prep topics and the rules for proposing new ones. Show the user the proposal, then call save_prep_topics.
+Use it after an analysis: the analysed job's requirements and gaps, the user's existing prep topics and the rules for proposing new ones. Propose topics for the job's gaps by the returned rules and show them to the user, then call save_prep_topics only with the topics they approve.

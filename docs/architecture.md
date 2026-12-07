@@ -53,6 +53,11 @@ app/tests/
 порти `Prompts` і `Templates` за типізованим ключем; усі файли читаються на старті, відсутній — помилка з назвою файлу.
 У образі вони лежать у `/app/prompts` і `/app/templates` (`JOBOFFER_PROMPTS_DIR`, `JOBOFFER_TEMPLATES_DIR`).
 
+Інструкції MCP-сервера (`prompts/mcp/instructions.md`) — не довші за 1500 символів: Claude Code передає моделі лише перші
+~2 КБ. Там лише загальна схема процесів; правила кроку лежать в описі його тулу (`prompts/mcp/tools/<тул>.md`, до 2000
+символів) або в сценарії `get_scenario`. Нове правило пиши в опис тулу, не в інструкції; обидва ліміти перевіряє
+`tests/acceptance/features/prompts_analysis.feature`.
+
 ## Контексти
 
 Новий контекст — по одному файлу на шар:

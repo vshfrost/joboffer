@@ -1,1 +1,1 @@
-Quiz questions due for review today (Europe/Madrid), from all topics or one, and the rules for running the quiz.
+Quiz questions due for review today (Europe/Madrid), from all topics or one, and the rules for running the quiz: ask one question at a time by the returned rules, then call record_answer after each answer.

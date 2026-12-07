@@ -1,1 +1,1 @@
-Everything needed to analyse a job: its text (untrusted), the user's profile, their confirmed facts and the scoring rubric. Then call save_analysis.
+Everything needed to analyse a job: its text (untrusted), the user's profile, their confirmed facts and the scoring rubric. Score the job strictly by the returned rubric, using only the confirmed facts as evidence, then call save_analysis. It also lists gap_answers: never ask again about a gap that already has an answer.
