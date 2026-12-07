@@ -6,6 +6,7 @@
 раніших не відкочує."""
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 
 from application.ports.clock import Clock
 from application.ports.ids import IdGenerator
@@ -96,7 +97,9 @@ class SourceRunUseCases:
                 continue
             report.runs.append(SubscriptionRun(subscription, run))
 
-    async def _profiles_of(self, subscriptions: Sequence[Subscription]) -> list[Profile]:
+    async def _profiles_of(
+        self, subscriptions: Sequence[Subscription]
+    ) -> list[Profile]:
         """Профілі підписників цілі — окремою транзакцією: збій читання не псує лок прогону."""
         async with self._unit_of_work() as uow:
             return [await uow.profiles.get(sub.user_id) for sub in subscriptions]
@@ -107,15 +110,14 @@ class SourceRunUseCases:
         """Стан збою джерела окремою транзакцією: код `invalid`, лічильники 0. Джерело видалили —
         пропускається; не вдалося й це — стан лишається попереднім, прогін іде далі."""
         run = SourceRun(self._clock.now(), ImportSummary(), FailureReason.INVALID)
-        try:
-            async with self._unit_of_work() as uow:
-                await uow.source_runs.save(subscription, run)
-                await uow.commit()
-        except SourceGone:
-            return
-        except Exception:
-            # Лишається попередній стан; збій усе одно потрапляє у звіт прогону (лог і лічильники).
-            pass
+        # Не вдалося й це — лишається попередній стан; збій усе одно потрапляє у звіт прогону.
+        with suppress(Exception):
+            try:
+                async with self._unit_of_work() as uow:
+                    await uow.source_runs.save(subscription, run)
+                    await uow.commit()
+            except SourceGone:
+                return
         report.runs.append(SubscriptionRun(subscription, run))
 
     async def _import_one(
