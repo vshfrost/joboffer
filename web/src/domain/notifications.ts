@@ -20,14 +20,21 @@ export interface LinkCode {
   expiresAt: string;
 }
 
+const MINUTE_MS = 60_000;
+
 /** Скільки повних хвилин (вгору) лишилось до `expiresAt`; 0 — код уже прострочено. */
 export function minutesLeft(expiresAt: string, now: number): number {
-  void [expiresAt, now];
-  return 0;
+  return Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / MINUTE_MS));
 }
 
 /** Рядок картки в огляді профілю. */
 export function summarizeTelegram(state: TelegramState): string {
-  void state;
-  return "";
+  if (state.status === "connected") {
+    const who = state.username === null ? "Telegram підключено" : `Telegram: @${state.username}`;
+    return state.followupsEnabled ? who : `${who} · нагадування вимкнено`;
+  }
+  if (!state.botConfigured) {
+    return "Бот ще не налаштований";
+  }
+  return state.status === "pending" ? "Очікуємо підтвердження в Telegram" : "Telegram не підключено";
 }
