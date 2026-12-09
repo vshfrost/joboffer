@@ -4,6 +4,7 @@
 екземпляра: кожен `create_app()` будує власні Settings.
 """
 
+import re
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -14,6 +15,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 STATE_SECRET_MIN = 32
 ALTCHA_KEY_MIN = 32
 AUTOMATION_TOKEN_MIN = 32
+# Імʼя бота Telegram: літера й 4–31 літер, цифр чи підкреслень.
+TELEGRAM_BOT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
 # Шлях MCP-ендпоінта на origin вебу.
 MCP_PATH = "/mcp"
 GATE_CALLBACK_PATH = "/auth/google/callback"
@@ -159,6 +162,19 @@ class Settings(BaseSettings):
     def _blank_means_unset(cls, value: object) -> object:
         # Compose передає порожній рядок, коли змінної в infra/.env нема.
         return None if value == "" else value
+
+    @field_validator("telegram_bot_username")
+    @classmethod
+    def _bot_name_is_a_telegram_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = value.strip().removeprefix("@")
+        if TELEGRAM_BOT_NAME.fullmatch(name) is None:
+            raise ValueError(
+                "імʼя бота Telegram — 5–32 латинські літери, цифри чи підкреслення, "
+                "починається з літери (можна з @, без посилання)"
+            )
+        return name
 
     @field_validator("client_ip_header")
     @classmethod

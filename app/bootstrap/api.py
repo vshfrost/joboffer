@@ -35,6 +35,7 @@ from infrastructure.http.prompts import prompts_router
 from infrastructure.http.replies import replies_router
 from infrastructure.http.signup import signup_router
 from infrastructure.http.sources import sources_router
+from infrastructure.http.telegram import telegram_automation_router, telegram_router
 
 STATE_COOKIE = "joboffer_oauth_state"
 STATE_MAX_AGE = 600
@@ -84,10 +85,14 @@ def create_app(
         signup_router(container.invites, container.signup, container.auth)
     )
     app.include_router(profile_router(container.profile, container.auth))
+    app.include_router(telegram_router(container.telegram, container.auth))
     app.include_router(jobs_router(container.jobs, container.auth))
     app.include_router(applications_router(container.applications, container.auth))
     app.include_router(
         automation_router(container.followups, container.automation_auth)
+    )
+    app.include_router(
+        telegram_automation_router(container.telegram, container.automation_auth)
     )
     app.include_router(mail_router(container.mail, container.auth))
     app.include_router(replies_router(container.replies, container.auth))
