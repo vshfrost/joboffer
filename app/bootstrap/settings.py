@@ -23,6 +23,7 @@ PLACEHOLDER_MARKER = "change-me"
 PLACEHOLDER_SECRETS = (
     "auth_state_secret",
     "altcha_hmac_key",
+    "automation_token",
     "google_client_secret",
     "gmail_client_secret",
     "gmail_refresh_token",
@@ -217,6 +218,17 @@ class Settings(BaseSettings):
             and len(self.altcha_hmac_key.get_secret_value()) < ALTCHA_KEY_MIN
         ):
             raise ValueError(f"altcha_hmac_key — щонайменше {ALTCHA_KEY_MIN} символів")
+        return self
+
+    @model_validator(mode="after")
+    def _automation_token_is_long_enough(self) -> Self:
+        if (
+            self.automation_token is not None
+            and len(self.automation_token.get_secret_value()) < AUTOMATION_TOKEN_MIN
+        ):
+            raise ValueError(
+                f"automation_token — щонайменше {AUTOMATION_TOKEN_MIN} символів"
+            )
         return self
 
     @model_validator(mode="after")
