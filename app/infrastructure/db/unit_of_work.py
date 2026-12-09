@@ -18,6 +18,7 @@ from infrastructure.db.documents.downloads import PostgresDownloadLinks
 from infrastructure.db.documents.repository import PostgresDocuments
 from infrastructure.db.facts.repository import PostgresFacts, PostgresOriginalCvs
 from infrastructure.db.followups.repository import PostgresFollowups
+from infrastructure.db.followups.telegram_links import PostgresTelegramLinks
 from infrastructure.db.identity.altcha import PostgresSolvedAltchas
 from infrastructure.db.identity.invites import PostgresSignupInvites
 from infrastructure.db.identity.repository import (
@@ -133,6 +134,10 @@ class SqlAlchemyUnitOfWork:
     @property
     def followups(self) -> PostgresFollowups:
         return PostgresFollowups(self.session)
+
+    @property
+    def telegram_links(self) -> PostgresTelegramLinks:
+        return PostgresTelegramLinks(self.session)
 
     @property
     def mail_inboxes(self) -> PostgresMailInboxes:

@@ -11,9 +11,11 @@ from uuid import UUID
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from domain.applications.application import ApplicationStatus
+from domain.followups.errors import ChatAlreadyLinked
 from domain.followups.followup import (
     FollowupCandidate,
     FollowupChannel,
@@ -41,21 +43,40 @@ class PostgresFollowups:
         if row is None:
             return FollowupChannel()
         return FollowupChannel(
-            chat_id=row.telegram_chat_id, followup_enabled=row.followup_enabled
+            chat_id=row.telegram_chat_id,
+            followup_enabled=row.followup_enabled,
+            username=row.telegram_username,
         )
 
     async def save_channel(self, user_id: UserId, channel: FollowupChannel) -> None:
         values = {
             "telegram_chat_id": channel.chat_id,
+            "telegram_username": channel.username,
             "followup_enabled": channel.followup_enabled,
         }
-        await self._session.execute(
-            pg_insert(FollowupChannelRow)
-            .values(user_id=user_id.value, **values)
-            .on_conflict_do_update(
-                index_elements=[FollowupChannelRow.user_id], set_=values
+        try:
+            await self._session.execute(
+                pg_insert(FollowupChannelRow)
+                .values(user_id=user_id.value, **values)
+                .on_conflict_do_update(
+                    index_elements=[FollowupChannelRow.user_id], set_=values
+                )
+            )
+        except IntegrityError as error:
+            # Паралельна прив'язка того самого чату: програє той, хто другий (унікальний індекс чату).
+            if "telegram_chat_id" in str(error.orig):
+                raise ChatAlreadyLinked(
+                    "Цей чат Telegram уже підключено до іншого користувача."
+                ) from error
+            raise
+
+    async def user_of_chat(self, chat_id: int) -> UserId | None:
+        owner = await self._session.scalar(
+            select(FollowupChannelRow.user_id).where(
+                FollowupChannelRow.telegram_chat_id == chat_id
             )
         )
+        return None if owner is None else UserId(owner)
 
     async def candidates(self) -> list[FollowupCandidate]:
         found = await self._session.execute(
