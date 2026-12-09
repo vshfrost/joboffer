@@ -59,6 +59,8 @@ services:
       JOBOFFER_ALTCHA_MAXNUMBER: ${JOBOFFER_ALTCHA_MAXNUMBER:-100000}
       # Сервісний токен n8n для /api/automation/*: порожній = маршрути відповідають 503 (≥ 32 символи).
       JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:-}
+      # Імʼя бота Telegram (не секрет) для посилання привʼязки t.me/<імʼя>?start=…: порожнє = код не видається.
+      JOBOFFER_TELEGRAM_BOT_USERNAME: ${JOBOFFER_TELEGRAM_BOT_USERNAME:-}
       # Відправка листів (код реєстрації): токен gmail.send є лише тут. Без токена реєстрація закрита.
       JOBOFFER_GMAIL_CLIENT_ID: ${JOBOFFER_GMAIL_CLIENT_ID:-}
       JOBOFFER_GMAIL_CLIENT_SECRET: ${JOBOFFER_GMAIL_CLIENT_SECRET:-}

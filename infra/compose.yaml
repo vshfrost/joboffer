@@ -39,6 +39,8 @@ services:
       JOBOFFER_ALTCHA_MAXNUMBER: ${JOBOFFER_ALTCHA_MAXNUMBER:-100000}
       # Сервісний токен n8n для /api/automation/*: порожній = маршрути відповідають 503 (≥ 32 символи).
       JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:-}
+      # Імʼя бота Telegram (не секрет) для посилання привʼязки t.me/<імʼя>?start=…: порожнє = код не видається.
+      JOBOFFER_TELEGRAM_BOT_USERNAME: ${JOBOFFER_TELEGRAM_BOT_USERNAME:-}
       JOBOFFER_DATABASE_URL: postgresql+psycopg://joboffer:${JOBOFFER_POSTGRES_PASSWORD}@postgres:5432/joboffer
       # Адреса скриньки застосунку (не секрет): з неї будується особиста адреса для пересилання.
       JOBOFFER_MAIL_ADDRESS: ${JOBOFFER_MAIL_ADDRESS:-}
