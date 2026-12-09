@@ -1,9 +1,10 @@
-import { BriefcaseBusiness, Contact, Image, ListFilter, Mail, MapPin, type LucideIcon } from "lucide-react";
+import { Bell, BriefcaseBusiness, Contact, Image, ListFilter, Mail, MapPin, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router";
 
 import { SECTION_LABELS, SECTION_ORDER, type Profile, type ProfileSection } from "../../domain/profile";
 import { summarizePhotos } from "../../domain/photos";
+import { summarizeTelegram } from "../../domain/notifications";
 import {
   summarizeContacts,
   summarizeLocations,
@@ -13,6 +14,7 @@ import {
 } from "../../domain/profileSummary";
 import { useAuth } from "../auth/AuthProvider";
 import { FirstStepsCard } from "../onboarding/FirstStepsCard";
+import { useNotifications } from "../notifications/NotificationsProvider";
 import { usePhotos } from "../photos/PhotosProvider";
 import { cn } from "../lib/cn";
 import { usePageTitle } from "../lib/usePageTitle";
@@ -110,6 +112,31 @@ function PhotosCard() {
   );
 }
 
+/** Картка «Сповіщення»: стан Telegram — з тих самих даних, що й розділ. */
+function NotificationsCard() {
+  const { load } = useNotifications();
+  return (
+    <li className="min-w-0">
+      <Link id="profile-card-notifications" to="/profile/notifications" className={cn(CARD, "h-full transition-colors duration-140 hover:border-primary")}>
+        <Title icon={Bell}>Сповіщення</Title>
+        {load.status === "ready" ? (
+          <span className="text-nav [overflow-wrap:anywhere]">{summarizeTelegram(load.state)}</span>
+        ) : load.status === "error" ? (
+          <span className="text-nav text-muted-foreground">
+            {load.problem === "unauthorized" ? "Сесія завершилась. Увійди знову." : "Не вдалося завантажити сповіщення."}
+          </span>
+        ) : (
+          <span role="status" aria-label="Завантажуємо сповіщення…" className="text-nav text-muted-foreground">
+            Завантажуємо…
+          </span>
+        )}
+        <span className="text-caption text-muted-foreground">Нагадування про відгуки в Telegram</span>
+        <span className="mt-auto flex items-center justify-between gap-2 pt-2 text-caption text-primary">Налаштувати сповіщення</span>
+      </Link>
+    </li>
+  );
+}
+
 export function Overview() {
   usePageTitle("Профіль");
   const { saved, dirtySections } = useProfile();
@@ -191,6 +218,7 @@ export function Overview() {
             <span className="mt-auto flex items-center justify-between gap-2 pt-2 text-caption text-primary">Відкрити пошту</span>
           </Link>
         </li>
+        <NotificationsCard />
       </ul>
     </>
   );
