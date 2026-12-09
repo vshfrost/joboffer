@@ -279,7 +279,7 @@ def test_sent_with_an_unknown_id_is_422_at_the_field_and_changes_nothing(
     )
     assert sent.status_code == 422
     assert sent.json()["code"] == "invalid_fields"
-    assert sent.json()["fields"][0]["field"] == "action_ids.1"
+    assert sent.json()["field_errors"][0]["field"] == "action_ids.1"
     assert only_item(client)["action_id"] == item["action_id"]
 
 
@@ -360,7 +360,7 @@ def test_unknown_action_is_422_at_the_action_field_and_changes_nothing(
     item = only_item(client)
     bad = act(client, item["action_id"], "dance")
     assert bad.status_code == 422
-    assert bad.json()["fields"][0]["field"] == "action"
+    assert bad.json()["field_errors"][0]["field"] == "action"
     assert act(client, item["action_id"], "snooze").status_code == 200
 
 
