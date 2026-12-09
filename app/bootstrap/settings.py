@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 STATE_SECRET_MIN = 32
 ALTCHA_KEY_MIN = 32
+AUTOMATION_TOKEN_MIN = 32
 # Шлях MCP-ендпоінта на origin вебу.
 MCP_PATH = "/mcp"
 GATE_CALLBACK_PATH = "/auth/google/callback"
@@ -22,6 +23,7 @@ PLACEHOLDER_MARKER = "change-me"
 PLACEHOLDER_SECRETS = (
     "auth_state_secret",
     "altcha_hmac_key",
+    "automation_token",
     "google_client_secret",
     "gmail_client_secret",
     "gmail_refresh_token",
@@ -99,6 +101,9 @@ class Settings(BaseSettings):
     # Заголовок з адресою клієнта від Cloudflare (`cf-connecting-ip`); береться лише від локального
     # проксі (loopback/приватна адреса), від решти ігнорується. Не задано — як раніше.
     client_ip_header: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]+$")
+    # Сервісний токен зовнішньої автоматизації (n8n) для `/api/automation/*`; без нього ці маршрути
+    # відповідають 503. Задає лише власник на деплої.
+    automation_token: SecretStr | None = None
 
     @property
     def session_cookie(self) -> str:
@@ -143,6 +148,7 @@ class Settings(BaseSettings):
         "gmail_refresh_token",
         "altcha_hmac_key",
         "gmail_send_refresh_token",
+        "automation_token",
         mode="before",
     )
     @classmethod
@@ -212,6 +218,17 @@ class Settings(BaseSettings):
             and len(self.altcha_hmac_key.get_secret_value()) < ALTCHA_KEY_MIN
         ):
             raise ValueError(f"altcha_hmac_key — щонайменше {ALTCHA_KEY_MIN} символів")
+        return self
+
+    @model_validator(mode="after")
+    def _automation_token_is_long_enough(self) -> Self:
+        if (
+            self.automation_token is not None
+            and len(self.automation_token.get_secret_value()) < AUTOMATION_TOKEN_MIN
+        ):
+            raise ValueError(
+                f"automation_token — щонайменше {AUTOMATION_TOKEN_MIN} символів"
+            )
         return self
 
     @model_validator(mode="after")

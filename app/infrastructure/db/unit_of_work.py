@@ -17,6 +17,7 @@ from infrastructure.db.applications.repository import PostgresApplications
 from infrastructure.db.documents.downloads import PostgresDownloadLinks
 from infrastructure.db.documents.repository import PostgresDocuments
 from infrastructure.db.facts.repository import PostgresFacts, PostgresOriginalCvs
+from infrastructure.db.followups.repository import PostgresFollowups
 from infrastructure.db.identity.altcha import PostgresSolvedAltchas
 from infrastructure.db.identity.invites import PostgresSignupInvites
 from infrastructure.db.identity.repository import (
@@ -128,6 +129,10 @@ class SqlAlchemyUnitOfWork:
     @property
     def applications(self) -> PostgresApplications:
         return PostgresApplications(self.session)
+
+    @property
+    def followups(self) -> PostgresFollowups:
+        return PostgresFollowups(self.session)
 
     @property
     def mail_inboxes(self) -> PostgresMailInboxes:

@@ -65,6 +65,7 @@ git ls-remote --tags --sort=-v:refname <remote> 'v*' | head -1
 | `JOBOFFER_ALTCHA_HMAC_KEY`, `JOBOFFER_ALTCHA_MAXNUMBER` | app | Altcha; без ключа реєстрація закрита |
 | `JOBOFFER_GMAIL_CLIENT_ID`, `JOBOFFER_GMAIL_CLIENT_SECRET`, `JOBOFFER_GMAIL_SEND_REFRESH_TOKEN` | app | відправка листів (scope `gmail.send`); без токена реєстрація закрита |
 | `JOBOFFER_MAIL_SEND_DAILY_LIMIT` | app | типово 50 листів за 24 год |
+| `JOBOFFER_AUTOMATION_TOKEN` | app | необовʼязкова; сервісний токен n8n, ≥ 32 символи, див. [automation.md](automation.md); без неї `/api/automation/*` відповідає 503 |
 | `JOBOFFER_GMAIL_CLIENT_ID`, `JOBOFFER_GMAIL_CLIENT_SECRET`, `JOBOFFER_GMAIL_REFRESH_TOKEN` | mailsync | лише з `gmail.env` (scope `gmail.readonly`) |
 | `JOBOFFER_VERSION` | build-arg усіх сервісів з `app.Dockerfile` | необовʼязкова; версія збірки (`git describe --tags`), типово `unknown`; задається в команді деплою, не в `/etc/joboffer/env` |
 | `JOBOFFER_DOCUMENTS_HOST_DIR` | app, agent | тека PDF на хості (типово `/srv/joboffer/documents`) |

@@ -20,6 +20,11 @@ from infrastructure.db.documents.tables import (
     DocumentRow,
 )
 from infrastructure.db.facts.tables import FactCounterRow, FactRow, OriginalCvRow
+from infrastructure.db.followups.tables import (
+    FollowupActionRow,
+    FollowupChannelRow,
+    FollowupStateRow,
+)
 from infrastructure.db.identity.tables import (
     AltchaSolutionRow,
     LoginFailureRow,
@@ -73,6 +78,9 @@ __all__ = [
     "DocumentRow",
     "FactCounterRow",
     "FactRow",
+    "FollowupActionRow",
+    "FollowupChannelRow",
+    "FollowupStateRow",
     "GapAnswerFactRow",
     "GapAnswerRow",
     "InterviewKitCounterRow",
