@@ -5,10 +5,16 @@
 Токен не заданий — 503, і нічого не віддається.
 """
 
+import hmac
+
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from application.followups.use_cases import FollowupUseCases
+from domain.followups.errors import AutomationDisabled
+from domain.identity.errors import NotAuthenticated
+
+MAX_SENT_BATCH = 500
 
 
 class AutomationAuth:
@@ -16,7 +22,17 @@ class AutomationAuth:
         self._token = token
 
     async def __call__(self, request: Request) -> None:
-        return None
+        """Токен не заданий — 503 для будь-якого запиту; інакше потрібен точний Bearer, інакше 401.
+        Порівняння сталого часу, щоб відповідь не підказувала, скільки символів збіглося."""
+        if self._token is None:
+            raise AutomationDisabled("Автоматизацію не налаштовано.")
+        scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer":
+            supplied = ""
+        if not hmac.compare_digest(
+            supplied.encode(), self._token.get_secret_value().encode()
+        ):
+            raise NotAuthenticated("Потрібен сервісний токен.")
 
 
 class _Body(BaseModel):
@@ -24,7 +40,7 @@ class _Body(BaseModel):
 
 
 class SentBody(_Body):
-    action_ids: list[str]
+    action_ids: list[str] = Field(max_length=MAX_SENT_BATCH)
 
 
 class ActionBody(_Body):
@@ -73,16 +89,40 @@ def automation_router(followups: FollowupUseCases, auth: AutomationAuth) -> APIR
     @router.get("/due")
     async def due(response: Response) -> DueModel:
         private(response)
-        return DueModel(users=[])
+        return DueModel(
+            users=[
+                DueUserModel(
+                    chat_id=group.chat_id,
+                    items=[
+                        DueItemModel(
+                            action_id=item.action_id,
+                            job_id=item.job_number,
+                            title=item.title,
+                            company=item.company,
+                            days_since_applied=item.days_since_applied,
+                            job_url=item.job_url,
+                        )
+                        for item in group.items
+                    ],
+                )
+                for group in await followups.due()
+            ]
+        )
 
     @router.post("/sent")
     async def sent(body: SentBody, response: Response) -> SentModel:
         private(response)
-        return SentModel(sent=0)
+        await followups.mark_sent(body.action_ids)
+        return SentModel(sent=len(body.action_ids))
 
     @router.post("/{action_id}")
     async def act(action_id: str, body: ActionBody, response: Response) -> ActionModel:
         private(response)
-        return ActionModel(action="", job_id=0, status="")
+        done = await followups.act(action_id, body.action)
+        return ActionModel(
+            action=done.action.value,
+            job_id=done.job_number,
+            status=done.status.value,
+        )
 
     return router
