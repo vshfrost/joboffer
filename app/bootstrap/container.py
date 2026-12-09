@@ -17,6 +17,7 @@ from application.applications.use_cases import ApplicationUseCases
 from application.documents.downloads import DocumentDownloads
 from application.documents.use_cases import DocumentUseCases
 from application.facts.use_cases import FactUseCases
+from application.followups.use_cases import FollowupUseCases
 from application.identity.altcha import AltchaUseCases
 from application.identity.invites import SignupInviteUseCases
 from application.identity.sessions import SessionServices, SessionUseCases
@@ -56,6 +57,7 @@ from infrastructure.gmail.audit import LoggingMailAudit
 from infrastructure.gmail.client import GmailCredentials
 from infrastructure.gmail.sender import GmailSender
 from infrastructure.http.auth import CookieConfig, HttpAuth
+from infrastructure.http.automation import AutomationAuth
 from infrastructure.http.google import GoogleConfig, GoogleLogin
 from infrastructure.legal.files import FileLegalDocuments
 from infrastructure.oauth.audit import LoggingAuditLog
@@ -100,6 +102,8 @@ class Container:
     profile: ProfileUseCases
     jobs: JobUseCases
     applications: ApplicationUseCases
+    followups: FollowupUseCases
+    automation_auth: AutomationAuth
     mail: MailUseCases
     replies: ReplyUseCases
     facts: FactUseCases
@@ -217,6 +221,10 @@ def build_container(
         profile=ProfileUseCases(unit_of_work, clock),
         jobs=jobs,
         applications=ApplicationUseCases(unit_of_work, clock),
+        followups=FollowupUseCases(
+            unit_of_work, clock, RandomTokens(), settings.web_public_url
+        ),
+        automation_auth=AutomationAuth(settings.automation_token),
         mail=MailUseCases(unit_of_work, clock, settings.mail_address),
         replies=ReplyUseCases(unit_of_work, clock),
         facts=FactUseCases(unit_of_work, clock, ids),

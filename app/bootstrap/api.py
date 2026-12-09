@@ -16,6 +16,7 @@ from infrastructure.http.agents import agents_router
 from infrastructure.http.analysis import analysis_router
 from infrastructure.http.applications import applications_router
 from infrastructure.http.auth import auth_router
+from infrastructure.http.automation import automation_router
 from infrastructure.http.correlation import CorrelationIdMiddleware
 from infrastructure.http.document_downloads import document_downloads_router
 from infrastructure.http.documents import documents_router
@@ -85,6 +86,9 @@ def create_app(
     app.include_router(profile_router(container.profile, container.auth))
     app.include_router(jobs_router(container.jobs, container.auth))
     app.include_router(applications_router(container.applications, container.auth))
+    app.include_router(
+        automation_router(container.followups, container.automation_auth)
+    )
     app.include_router(mail_router(container.mail, container.auth))
     app.include_router(replies_router(container.replies, container.auth))
     app.include_router(analysis_router(container.analysis, container.auth))

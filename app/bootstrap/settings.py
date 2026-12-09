@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 STATE_SECRET_MIN = 32
 ALTCHA_KEY_MIN = 32
+AUTOMATION_TOKEN_MIN = 32
 # Шлях MCP-ендпоінта на origin вебу.
 MCP_PATH = "/mcp"
 GATE_CALLBACK_PATH = "/auth/google/callback"
@@ -99,6 +100,9 @@ class Settings(BaseSettings):
     # Заголовок з адресою клієнта від Cloudflare (`cf-connecting-ip`); береться лише від локального
     # проксі (loopback/приватна адреса), від решти ігнорується. Не задано — як раніше.
     client_ip_header: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]+$")
+    # Сервісний токен зовнішньої автоматизації (n8n) для `/api/automation/*`; без нього ці маршрути
+    # відповідають 503. Задає лише власник на деплої.
+    automation_token: SecretStr | None = None
 
     @property
     def session_cookie(self) -> str:
@@ -143,6 +147,7 @@ class Settings(BaseSettings):
         "gmail_refresh_token",
         "altcha_hmac_key",
         "gmail_send_refresh_token",
+        "automation_token",
         mode="before",
     )
     @classmethod
