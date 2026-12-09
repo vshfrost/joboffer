@@ -111,6 +111,10 @@ ROUTES = (
         json={"title_keywords": ["backend"], "title_exclude": [], "stop_words": []},
     ),
     Route("PUT", "/profile/contacts", json=CONTACTS),
+    Route("GET", "/profile/telegram"),
+    Route("POST", "/profile/telegram/link-code"),
+    Route("DELETE", "/profile/telegram"),
+    Route("PUT", "/profile/telegram/followups", json={"enabled": False}),
     Route("GET", "/jobs"),
     Route(
         "POST", "/jobs", status=201, json={"text": "Senior Python engineer. Remote."}

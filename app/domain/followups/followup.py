@@ -37,10 +37,11 @@ class FollowupState:
 
 @dataclass(frozen=True, slots=True)
 class FollowupChannel:
-    """Куди слати нагадування користувачу: Telegram-чат (None — не підключено) і перемикач."""
+    """Куди слати нагадування користувачу: Telegram-чат (None — не підключено), @username для показу і перемикач."""
 
     chat_id: int | None = None
     followup_enabled: bool = True
+    username: str | None = None
 
     @property
     def active(self) -> bool:

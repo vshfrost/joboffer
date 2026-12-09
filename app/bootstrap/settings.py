@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     # Сервісний токен зовнішньої автоматизації (n8n) для `/api/automation/*`; без нього ці маршрути
     # відповідають 503. Задає лише власник на деплої.
     automation_token: SecretStr | None = None
+    # Імʼя Telegram-бота joboffer (без @) для посилання прив'язки `https://t.me/<імʼя>?start=<код>`; без нього
+    # код прив'язки не видається (503).
+    telegram_bot_username: str | None = None
 
     @property
     def session_cookie(self) -> str:
@@ -149,6 +152,7 @@ class Settings(BaseSettings):
         "altcha_hmac_key",
         "gmail_send_refresh_token",
         "automation_token",
+        "telegram_bot_username",
         mode="before",
     )
     @classmethod
