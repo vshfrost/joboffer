@@ -6,13 +6,14 @@
 Час приходить явним `now`; домен нічого не читає з системи.
 """
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 
 from domain.applications.application import ApplicationStatus
 from domain.identity.ids import UserId
 from domain.shared.errors import InvalidValue
+from domain.shared.local_time import MADRID, local_today
 
 FOLLOWUP_AFTER = timedelta(days=7)
 MAX_REMINDERS = 2
@@ -73,26 +74,47 @@ class StoredAction:
 
 def parse_action(value: str) -> FollowupAction:
     """`InvalidValue` (поле `action`) — невідома дія."""
-    raise InvalidValue("action", "stub")
+    try:
+        return FollowupAction(value)
+    except ValueError:
+        allowed = ", ".join(action.value for action in FollowupAction)
+        raise InvalidValue("action", f"Дія — одна з: {allowed}.") from None
+
+
+def due_at(applied_on: date, state: FollowupState) -> datetime:
+    """Найраніший момент, коли нагадування вже можна: усі «не раніше» разом, рахунок у абсолютних годинах."""
+    start = datetime.combine(applied_on, time.min, tzinfo=MADRID).astimezone(UTC)
+    anchor = start if state.followed_up_at is None else max(start, state.followed_up_at)
+    moments = [anchor + FOLLOWUP_AFTER]
+    if state.last_sent_at is not None:
+        moments.append(state.last_sent_at + FOLLOWUP_AFTER)
+    if state.snoozed_until is not None:
+        moments.append(state.snoozed_until)
+    return max(moments)
 
 
 def is_due(
     status: ApplicationStatus, applied_on: date, state: FollowupState, now: datetime
 ) -> bool:
-    return False
+    if status is not ApplicationStatus.APPLIED:
+        return False
+    if state.reminders_sent >= MAX_REMINDERS:
+        return False
+    return now >= due_at(applied_on, state)
 
 
 def days_since_applied(applied_on: date, now: datetime) -> int:
-    return 0
+    return (local_today(now) - applied_on).days
 
 
 def after_sent(state: FollowupState, now: datetime) -> FollowupState:
-    return state
+    return replace(state, reminders_sent=state.reminders_sent + 1, last_sent_at=now)
 
 
 def after_followed_up(state: FollowupState, now: datetime) -> FollowupState:
-    return state
+    """Відлік 7 днів іде заново від `now`; лічильник надісланих не скидається, відкладення знімається."""
+    return replace(state, followed_up_at=now, snoozed_until=None)
 
 
 def after_snoozed(state: FollowupState, now: datetime) -> FollowupState:
-    return state
+    return replace(state, snoozed_until=now + FOLLOWUP_AFTER)
