@@ -78,7 +78,7 @@ app/tests/acceptance/features/            правила (BDD, `# language: uk`)
 
 - Новий HTTP-маршрут — рядок у `ROUTES` (`test_http.py`); `test_every_route_of_the_app_is_in_a_table` звіряє таблицю з OpenAPI і падає, якщо рядка нема.
   Дані, яких сам HTTP не створює (аналіз, теми, листи), сідають методами `User` у `support.py` через use cases.
-- Маршрути `/automation/*` (сервісний токен для n8n) стоять поза схемою OpenAPI (`include_in_schema=False`) і в `ROUTES` не входять; їхні тести — `test_automation_http.py`.
+- Маршрути `/automation/*` (сервісний токен для n8n) стоять поза схемою OpenAPI (`include_in_schema=False`) і в `ROUTES` не входять; їхні тести — `test_automation_http.py` (привʼязка Telegram — `test_telegram_http.py`).
 - Новий MCP-тул — рядок у `CASES` (`test_mcp.py`): виклик плюс посів іншими тулами; тест повноти звіряє таблицю зі справжнім `tools/list`.
 - Опис чи схема тула змінилися навмисно: `UPDATE_SNAPSHOT=1 uv run pytest tests/transport/test_mcp_schema.py` і перегляньте diff `mcp_tools.snapshot.json`.
 - Тести документів потребують `pdftotext` (poppler-utils) і pango з harfbuzz-subset; без них шість викликів документних тулів падають локально й проходять у CI.

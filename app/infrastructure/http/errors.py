@@ -14,7 +14,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from domain.followups.errors import AutomationDisabled
+from domain.followups.errors import (
+    AutomationDisabled,
+    LinkCodeGone,
+    TelegramNotConfigured,
+)
 from domain.identity.errors import (
     AltchaFailed,
     CodeIncorrect,
@@ -55,7 +59,9 @@ _STATUS_BY_CATEGORY: tuple[tuple[type[DomainError], int], ...] = (
     (ManualSyncLimit, 429),
     (RefreshLimit, 429),
     (MailNotConfigured, 503),
+    (LinkCodeGone, 410),
     (AutomationDisabled, 503),
+    (TelegramNotConfigured, 503),
     (RegistrationClosed, 503),
     (SignupMailUnavailable, 503),
 )

@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./vitest.setup.ts"],
       // theme.test.ts читає theme.css сирим текстом (?raw); без цього Vitest підміняє CSS порожнім рядком.
       css: { include: [/theme\.css\?raw$/] },
-      // Покриття міряється для профілю (рішення власника 2026-10-21), для тріажу й аналізу вакансій (B6), документів (B7), пошти і відповідей (B9), джерел (K47), підготовки (K54), юридичних сторінок (K62), перших кроків і popover (K64), реєстрації (K60), агентів і кнопок запитів (K71), текстів запитів із сервера:
+      // Покриття міряється для профілю (рішення власника 2026-10-21), для тріажу й аналізу вакансій (B6), документів (B7), пошти і відповідей (B9), джерел (K47), підготовки (K54), юридичних сторінок (K62), перших кроків і popover (K64), реєстрації (K60), агентів і кнопок запитів (K71), текстів запитів із сервера, сповіщень (JO-FU2):
       // поріг 100 % у CI (`--coverage`).
       coverage: {
         provider: "v8",
@@ -102,6 +102,10 @@ export default defineConfig(({ mode }) => {
           "src/application/prompts.ts",
           "src/infrastructure/httpPromptsApi.ts",
           "src/ui/prompts/**",
+          "src/domain/notifications*.ts",
+          "src/application/notifications.ts",
+          "src/infrastructure/httpNotificationsApi.ts",
+          "src/ui/notifications/**",
         ],
         exclude: ["**/*.test.{ts,tsx}"],
         reporter: ["text"],

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { AgentsServices } from "../../application/agents";
 import type { AuthServices } from "../../application/auth";
+import type { NotificationsServices } from "../../application/notifications";
 import type { OnboardingServices } from "../../application/onboarding";
 import type { ProfileServices } from "../../application/profile";
 import type { Profile } from "../../domain/profile";
@@ -13,6 +14,7 @@ import type { PhotosServices } from "../../application/photos";
 import type { CropperEngine } from "../../ports/cropper";
 import { AgentsServicesProvider } from "../agents/AgentsServices";
 import { AuthProvider } from "../auth/AuthProvider";
+import { NotificationsServicesProvider } from "../notifications/NotificationsServices";
 import { OnboardingServicesProvider } from "../onboarding/OnboardingServices";
 import { PhotosServicesProvider } from "../photos/PhotosServices";
 import { ProfileArea } from "./ProfileArea";
@@ -41,6 +43,12 @@ const ONBOARDING: OnboardingServices = {
   load: () => new Promise(() => undefined),
   markSeen: () => Promise.resolve(),
   dismiss: () => Promise.resolve({ ok: true }),
+};
+const NOTIFICATIONS: NotificationsServices = {
+  state: () => new Promise(() => undefined),
+  createLinkCode: () => new Promise(() => undefined),
+  disconnect: () => new Promise(() => undefined),
+  setFollowups: () => new Promise(() => undefined),
 };
 const AGENTS: AgentsServices = { load: () => new Promise(() => undefined) };
 
@@ -88,7 +96,9 @@ describe("огляд без сесії", () => {
           <OnboardingServicesProvider services={ONBOARDING}>
             <AgentsServicesProvider services={AGENTS}>
               <PhotosServicesProvider services={PHOTOS} cropper={CROPPER}>
-                <RouterProvider router={router} />
+                <NotificationsServicesProvider services={NOTIFICATIONS}>
+                  <RouterProvider router={router} />
+                </NotificationsServicesProvider>
               </PhotosServicesProvider>
             </AgentsServicesProvider>
           </OnboardingServicesProvider>

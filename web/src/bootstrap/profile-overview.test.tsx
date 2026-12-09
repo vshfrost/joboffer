@@ -29,7 +29,7 @@ describe("огляд профілю", () => {
     expect(document.title).toBe("Профіль · joboffer");
   });
 
-  test("показує шість карток у фіксованому порядку", async () => {
+  test("показує сім карток у фіксованому порядку", async () => {
     await openOverview();
     const titles = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
     expect(titles).toEqual([
@@ -39,6 +39,7 @@ describe("огляд профілю", () => {
       "Контакти для CV",
       "Фото для CV",
       "Пошта",
+      "Сповіщення",
     ]);
   });
 

@@ -10,6 +10,8 @@ import { LeaveGuard } from "./LeaveGuard";
 import { LocationsEditor } from "./LocationsEditor";
 import { Overview } from "./Overview";
 import { ProfileProvider, useProfileLoad } from "./ProfileProvider";
+import { NotificationsProvider } from "../notifications/NotificationsProvider";
+import { NotificationsSection } from "../notifications/NotificationsSection";
 import { PhotosEditor } from "../photos/PhotosEditor";
 import { PhotosProvider } from "../photos/PhotosProvider";
 import { RulesEditor } from "./RulesEditor";
@@ -47,6 +49,7 @@ export function ProfileArea() {
       <Gate>
         <LeaveGuard />
         <PhotosProvider>
+        <NotificationsProvider>
         <Routes>
           <Route index element={<Overview />} />
           <Route path="target" element={<TargetEditor />} />
@@ -54,8 +57,10 @@ export function ProfileArea() {
           <Route path="rules" element={<RulesEditor />} />
           <Route path="contacts" element={<ContactsEditor />} />
           <Route path="photos" element={<PhotosEditor />} />
+          <Route path="notifications" element={<NotificationsSection />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        </NotificationsProvider>
         </PhotosProvider>
       </Gate>
     </ProfileProvider>

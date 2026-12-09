@@ -29,8 +29,23 @@ class FollowupChannelRow(Base):
     user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
-    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    # Один чат — один користувач; NULL-ів (канал без чату) може бути скільки завгодно.
+    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    telegram_username: Mapped[str | None] = mapped_column(Text)
     followup_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+
+
+class TelegramLinkCodeRow(Base):
+    """Код прив'язки Telegram: лише sha256-дайджест, власник, строк і ознака використання."""
+
+    __tablename__ = "telegram_link_codes"
+
+    code_digest: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class FollowupStateRow(Base):

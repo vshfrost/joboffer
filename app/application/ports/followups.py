@@ -15,7 +15,9 @@ from domain.followups.followup import (
     FollowupState,
     StoredAction,
 )
+from domain.followups.telegram import LinkCode
 from domain.identity.ids import UserId
+from domain.identity.session import TokenDigest
 
 
 class FollowupRepository(Protocol):
@@ -23,7 +25,13 @@ class FollowupRepository(Protocol):
         """Стан каналу користувача; запису нема — канал не підключено."""
         ...
 
-    async def save_channel(self, user_id: UserId, channel: FollowupChannel) -> None: ...
+    async def save_channel(self, user_id: UserId, channel: FollowupChannel) -> None:
+        """Зберігає канал. `ChatAlreadyLinked` — цей чат уже в іншого користувача."""
+        ...
+
+    async def user_of_chat(self, chat_id: int) -> UserId | None:
+        """Кому належить чат; `None` — вільний."""
+        ...
 
     async def candidates(self) -> list[FollowupCandidate]:
         """Подачі в статусі `applied` усіх користувачів з активним каналом (чат є, follow-up
@@ -56,9 +64,36 @@ class FollowupRepository(Protocol):
         ...
 
 
+class TelegramLinkRepository(Protocol):
+    """Одноразові коди прив'язки Telegram: сховище знає лише sha256-дайджест коду."""
+
+    async def add(
+        self, user_id: UserId, digest: TokenDigest, expires_at: datetime, now: datetime
+    ) -> None:
+        """Новий код користувача; його попередні невикористані скасовуються (строк стає `now`)."""
+        ...
+
+    async def cancel(self, user_id: UserId, now: datetime) -> None:
+        """Скасовує невикористані коди користувача."""
+        ...
+
+    async def find(self, digest: TokenDigest) -> LinkCode | None: ...
+
+    async def claim(self, digest: TokenDigest, now: datetime) -> bool:
+        """Позначає використаним; False — уже використаний (нічого не змінено)."""
+        ...
+
+    async def pending_until(self, user_id: UserId, now: datetime) -> datetime | None:
+        """Коли спливає живий код користувача; `None` — живого коду нема."""
+        ...
+
+
 class FollowupUnitOfWork(UnitOfWork, Protocol):
     @property
     def followups(self) -> FollowupRepository: ...
+
+    @property
+    def telegram_links(self) -> TelegramLinkRepository: ...
 
     @property
     def applications(self) -> ApplicationRepository: ...

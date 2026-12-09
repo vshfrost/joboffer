@@ -17,6 +17,7 @@ from application.applications.use_cases import ApplicationUseCases
 from application.documents.downloads import DocumentDownloads
 from application.documents.use_cases import DocumentUseCases
 from application.facts.use_cases import FactUseCases
+from application.followups.telegram import TelegramUseCases
 from application.followups.use_cases import FollowupUseCases
 from application.identity.altcha import AltchaUseCases
 from application.identity.invites import SignupInviteUseCases
@@ -103,6 +104,7 @@ class Container:
     jobs: JobUseCases
     applications: ApplicationUseCases
     followups: FollowupUseCases
+    telegram: TelegramUseCases
     automation_auth: AutomationAuth
     mail: MailUseCases
     replies: ReplyUseCases
@@ -223,6 +225,9 @@ def build_container(
         applications=ApplicationUseCases(unit_of_work, clock),
         followups=FollowupUseCases(
             unit_of_work, clock, RandomTokens(), settings.web_public_url
+        ),
+        telegram=TelegramUseCases(
+            unit_of_work, clock, RandomTokens(), settings.telegram_bot_username
         ),
         automation_auth=AutomationAuth(settings.automation_token),
         mail=MailUseCases(unit_of_work, clock, settings.mail_address),

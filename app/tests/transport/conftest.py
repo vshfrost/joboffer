@@ -80,6 +80,7 @@ def web(engine: AsyncEngine, database_url: str) -> Iterator[WebFactory]:
             "mail_address": MAILBOX,
             "altcha_hmac_key": SecretStr(TEST_KEY),
             "altcha_maxnumber": 500,
+            "telegram_bot_username": "joboffer_bot",
         } | overrides
         app = create_app(Settings(**fields), mail_transport=mail_transport)
         client = TestClient(app, base_url="https://testserver")

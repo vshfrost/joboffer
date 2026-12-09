@@ -12,6 +12,7 @@ import { createMailServices } from "../application/mail";
 import { createOnboardingServices } from "../application/onboarding";
 import { createPhotosServices } from "../application/photos";
 import { createPrepServices } from "../application/prep";
+import { createNotificationsServices } from "../application/notifications";
 import { createProfileServices } from "../application/profile";
 import { createPromptsServices } from "../application/prompts";
 import { createRepliesServices } from "../application/replies";
@@ -30,6 +31,7 @@ import { createHttpMailApi } from "../infrastructure/httpMailApi";
 import { createHttpOnboardingApi } from "../infrastructure/httpOnboardingApi";
 import { createHttpPhotosApi } from "../infrastructure/httpPhotosApi";
 import { createHttpPrepApi } from "../infrastructure/httpPrepApi";
+import { createHttpNotificationsApi } from "../infrastructure/httpNotificationsApi";
 import { createHttpProfileApi } from "../infrastructure/httpProfileApi";
 import { createHttpPromptsApi } from "../infrastructure/httpPromptsApi";
 import { createHttpRepliesApi } from "../infrastructure/httpRepliesApi";
@@ -48,6 +50,7 @@ import { MailServicesProvider } from "../ui/mail/MailServices";
 import { OnboardingServicesProvider } from "../ui/onboarding/OnboardingServices";
 import { PhotosServicesProvider } from "../ui/photos/PhotosServices";
 import { PrepServicesProvider } from "../ui/prep/PrepServices";
+import { NotificationsServicesProvider } from "../ui/notifications/NotificationsServices";
 import { ProfileServicesProvider } from "../ui/profile/ProfileServices";
 import { PromptsServicesProvider } from "../ui/prompts/PromptsServices";
 import { RepliesServicesProvider } from "../ui/replies/RepliesServices";
@@ -72,6 +75,7 @@ export function Client({ fetchFn, apiBase = "/api", cropper, altchaWidget = Altc
     return {
       auth: createAuthServices(createHttpAuthApi(api, apiBase)),
       profile: createProfileServices(createHttpProfileApi(api)),
+      notifications: createNotificationsServices(createHttpNotificationsApi(api)),
       agents: createAgentsServices(createHttpAgentsApi(api)),
       prompts: createPromptsServices(createHttpPromptsApi(api)),
       onboarding: createOnboardingServices(createHttpOnboardingApi(api)),
@@ -92,6 +96,7 @@ export function Client({ fetchFn, apiBase = "/api", cropper, altchaWidget = Altc
   return (
     <AuthProvider services={services.auth}>
       <ProfileServicesProvider services={services.profile}>
+        <NotificationsServicesProvider services={services.notifications}>
         <JobsServicesProvider services={services.jobs}>
           <ApplicationsServicesProvider services={services.applications}>
             <FactsServicesProvider services={services.facts}>
@@ -125,6 +130,7 @@ export function Client({ fetchFn, apiBase = "/api", cropper, altchaWidget = Altc
             </FactsServicesProvider>
           </ApplicationsServicesProvider>
         </JobsServicesProvider>
+        </NotificationsServicesProvider>
       </ProfileServicesProvider>
     </AuthProvider>
   );
