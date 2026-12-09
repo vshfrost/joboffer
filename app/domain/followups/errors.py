@@ -25,3 +25,21 @@ class AutomationDisabled(DomainError):
     """Сервісний токен автоматизації не задано: `/automation/*` нічого не віддає. HTTP 503 дає транспорт."""
 
     code = "automation_disabled"
+
+
+class LinkCodeGone(DomainError):
+    """Код прив'язки Telegram уже використано, скасовано новим або строк минув. HTTP 410 дає транспорт."""
+
+    code = "link_code_gone"
+
+
+class ChatAlreadyLinked(Conflict):
+    """Цей чат Telegram уже прив'язано до іншого користувача: один чат — один користувач."""
+
+    code = "chat_already_linked"
+
+
+class TelegramNotConfigured(DomainError):
+    """На сервері не задано бота Telegram (`JOBOFFER_TELEGRAM_BOT_USERNAME`): код видати нема куди. HTTP 503."""
+
+    code = "telegram_not_configured"
