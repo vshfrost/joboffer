@@ -110,10 +110,10 @@ def clock_is(world: World, moment: str) -> None:
     world.core.clock.advance(target - world.core.clock.now())
 
 
-@bdd_given(rx(r"^минає (?P<days>\d+) діб (?P<hours>\d+) год$"))
-@bdd_when(rx(r"^минає (?P<days>\d+) діб (?P<hours>\d+) год$"))
-def time_passes(world: World, days: str, hours: str) -> None:
-    world.core.clock.advance(timedelta(days=int(days), hours=int(hours)))
+@bdd_given(rx(r"^минає (?:(?P<days>\d+) діб )?(?P<hours>\d+) год$"))
+@bdd_when(rx(r"^минає (?:(?P<days>\d+) діб )?(?P<hours>\d+) год$"))
+def time_passes(world: World, hours: str, days: str | None = None) -> None:
+    world.core.clock.advance(timedelta(days=int(days or 0), hours=int(hours)))
 
 
 @bdd_given(
