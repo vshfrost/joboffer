@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { CONNECTED, apiTelegram, notificationsBackend, type NotificationsBackend, type TelegramOverrides } from "./notificationsBackend";
+import { CONNECTED, NOW, apiTelegram, notificationsBackend, type NotificationsBackend, type TelegramOverrides } from "./notificationsBackend";
 import { json, renderClient } from "./testClient";
 import { setViewport } from "./viewport";
 
@@ -24,6 +24,7 @@ function card() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -70,6 +71,9 @@ describe("картка «Сповіщення»", () => {
   });
 
   test("стан із розділу видно в картці після повернення, без нового запиту", async () => {
+    // Код діє до фіксованого моменту бекенду: без годинника тест залежав би від дня, коли його запустили.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date(NOW));
     const user = userEvent.setup();
     const backend = await openOverview();
     await card().findByText("Telegram не підключено");

@@ -176,8 +176,8 @@ describe("очікуємо підтвердження", () => {
 
   test("копіює посилання", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
     const { user } = await pending();
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
 
     await user.click(telegram().getByRole("button", { name: "Копіювати посилання" }));
 
@@ -186,8 +186,8 @@ describe("очікуємо підтвердження", () => {
   });
 
   test("копіювання не вдалося — підказка", async () => {
-    vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
     const { user } = await pending();
+    vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
 
     await user.click(telegram().getByRole("button", { name: "Копіювати посилання" }));
 
