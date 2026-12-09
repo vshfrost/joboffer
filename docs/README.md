@@ -12,6 +12,7 @@
 | [sources.md](sources.md) | прогін джерел вакансій, керування ними, «оновити зараз», тріаж за правилами |
 | [mail.md](mail.md) | синк Gmail-скриньки, відповіді компаній, LinkedIn-алерти, відправка листів |
 | [auth.md](auth.md) | користувачі, сесії, Altcha, запрошення, реєстрація з кодом, вхід через Google, агент (MCP + OAuth) |
+| [automation.md](automation.md) | follow-up: які подачі потребують нагадування, HTTP `/api/automation/followups*` для n8n, сервісний токен |
 | [deploy.md](deploy.md) | прод-стек: сервіси compose, профілі, edge Caddy, Cloudflare Tunnel, змінні оточення |
 
 Каталог [design/](design/) — еталон логотипа (референс, не потрапляє в збірку).

@@ -52,6 +52,12 @@ loopback-адрес) чи адреси Google не https, `agent_allowed_hosts` 
 | `JOBOFFER_ALTCHA_HMAC_KEY` | не задано | секрет підпису задач, ≥ 32 символи; задає лише власник на деплої |
 | `JOBOFFER_ALTCHA_MAXNUMBER` | `100000` | верхня межа числа (складність для клієнта), 1..10000000 |
 
+### Сервісний токен автоматизації
+
+Окремий від сесій і OAuth-токенів агента спосіб входу для n8n: `Authorization: Bearer <JOBOFFER_AUTOMATION_TOKEN>` лише
+на `/api/automation/*`, див. [automation.md](automation.md). Токен не відкриває жодного іншого маршруту, а сесія користувача
+не відкриває ці.
+
 ### Запрошення на реєстрацію
 
 Режим задає `JOBOFFER_SIGNUP_MODE`: `closed` (за замовчуванням) або `invite`. Оператор створює одноразове запрошення:

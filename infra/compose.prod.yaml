@@ -57,6 +57,8 @@ services:
       JOBOFFER_SIGNUP_MODE: invite
       JOBOFFER_ALTCHA_HMAC_KEY: ${JOBOFFER_ALTCHA_HMAC_KEY:-}
       JOBOFFER_ALTCHA_MAXNUMBER: ${JOBOFFER_ALTCHA_MAXNUMBER:-100000}
+      # Сервісний токен n8n для /api/automation/*: порожній = маршрути відповідають 503 (≥ 32 символи).
+      JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:-}
       # Відправка листів (код реєстрації): токен gmail.send є лише тут. Без токена реєстрація закрита.
       JOBOFFER_GMAIL_CLIENT_ID: ${JOBOFFER_GMAIL_CLIENT_ID:-}
       JOBOFFER_GMAIL_CLIENT_SECRET: ${JOBOFFER_GMAIL_CLIENT_SECRET:-}
