@@ -242,6 +242,12 @@ assert not [k for k in env if k.startswith(("JOBOFFER_DATABASE", "DB_", "POSTGRE
 assert "postgres" not in n.get("depends_on", {}), n["depends_on"]
 assert env["JOBOFFER_API_URL"] == "http://app:8797", env["JOBOFFER_API_URL"]
 assert env["GENERIC_TIMEZONE"] == "Europe/Madrid", env["GENERIC_TIMEZONE"]
+# Імпорт воркфлоу: той самий образ, теж без бази; токени бачить лише він, і n8n стартує після його успішного завершення.
+imp = svc["n8n-import"]
+assert imp["profiles"] == ["automation"] and imp["image"] == n["image"], (imp.get("profiles"), imp["image"])
+assert not [k for k in imp["environment"] if k.startswith(("JOBOFFER_DATABASE", "DB_", "POSTGRES"))], sorted(imp["environment"])
+assert "postgres" not in imp.get("depends_on", {}), imp["depends_on"]
+assert n["depends_on"]["n8n-import"]["condition"] == "service_completed_successfully", n["depends_on"]
 '
 
 step "infra: у automation/n8n/ нема токенів і паролів (воркфлоу беруть їх лише з credentials n8n і оточення)"

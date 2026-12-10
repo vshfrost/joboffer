@@ -136,6 +136,21 @@ services:
     depends_on:
       app: { condition: service_healthy }
 
+  # Разовий імпорт credentials і воркфлоу в n8n (automation/n8n/import.mjs). Токени живуть лише тут і в самому n8n
+  # (зашифровані credentials у томі); сервер n8n їх у середовищі не має. Запускається перед n8n щоразу.
+  n8n-import:
+    profiles: ["automation"]
+    image: n8nio/n8n:1.123.100
+    restart: "no"
+    entrypoint: ["node", "/automation/import.mjs"]
+    environment:
+      JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:-}
+      JOBOFFER_TELEGRAM_BOT_TOKEN: ${JOBOFFER_TELEGRAM_BOT_TOKEN:-}
+      JOBOFFER_TELEGRAM_API_BASE_URL: ${JOBOFFER_TELEGRAM_API_BASE_URL:-}
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ../automation/n8n:/automation:ro
+
   # n8n (профіль automation): оркестратор follow-up нагадувань у Telegram. Ходить у app лише по HTTP із сервісним
   # токеном (credentials n8n); до бази доступу нема. Воркфлоу лежать у automation/n8n/ (див. docs/automation.md).
   #   docker compose --profile automation -f infra/compose.yaml up -d
@@ -159,6 +174,7 @@ services:
       - n8n-data:/home/node/.n8n
     depends_on:
       app: { condition: service_healthy }
+      n8n-import: { condition: service_completed_successfully }
     ports: ["127.0.0.1:${JOBOFFER_N8N_PORT:-5678}:5678"]
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5678/healthz"]

@@ -1,0 +1,321 @@
+{
+  "id": "joboffer-callback",
+  "name": "joboffer: кнопки follow-up",
+  "active": false,
+  "nodes": [
+    {
+      "id": "c1",
+      "name": "Виклик із воркфлоу привʼязки",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "c2",
+      "name": "Розібрати кнопку",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// callback_data = <f|r|s>:<action_id>; f — написав follow-up, r — відмова, s — відкласти.\nconst q = $input.first().json.callback_query;\nconst match = /^([frs]):(\\S{1,60})$/.exec(q.data ?? '');\nif (!match || !q.message?.chat) return [];\nconst ACTIONS = { f: 'followed_up', r: 'rejected', s: 'snooze' };\nconst LABELS = { f: 'Написав follow-up', r: 'Відмова / мовчать', s: 'Нагадати через 7 днів' };\nreturn [{ json: {\n  query_id: q.id, chat_id: q.message.chat.id, message_id: q.message.message_id, message_text: q.message.text ?? '',\n  action_id: match[2], action: ACTIONS[match[1]], label: LABELS[match[1]],\n} }];"
+      }
+    },
+    {
+      "id": "c3",
+      "name": "joboffer: записати дію",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.JOBOFFER_API_URL }}/automation/followups/{{ $json.action_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { action: $json.action } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "joboffer-automation",
+          "name": "joboffer: сервісний токен автоматизації"
+        }
+      }
+    },
+    {
+      "id": "c4",
+      "name": "Новий текст",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const ctx = $('Розібрати кнопку').item.json;\nconst { statusCode, body } = $input.item.json;\nlet line;\nlet keepButtons = false;\nif (statusCode === 200) line = `✅ Записано: ${ctx.label}`;\nelse if (statusCode === 409 && body?.code === 'action_used') line = 'ℹ️ Цю дію уже виконано.';\nelse if (statusCode === 409 && body?.code === 'transition_not_allowed') { line = '⚠️ Статус цієї подачі не можна змінити на відмову.'; keepButtons = true; }\nelse if (statusCode === 404) line = '⚠️ Це нагадування вже недійсне.';\nelse throw new Error(`joboffer відповів ${statusCode} на дію ${ctx.action}`);\nreturn [{ json: { query_id: ctx.query_id, chat_id: ctx.chat_id, message_id: ctx.message_id, action_id: ctx.action_id, text: `${ctx.message_text}\\n\\n${line}`, keep_buttons: keepButtons } }];"
+      }
+    },
+    {
+      "id": "c5",
+      "name": "Лишити кнопки?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5-c",
+              "leftValue": "={{ $json.keep_buttons }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c6",
+      "name": "Telegram: прибрати кнопки",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        120
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $json.chat_id }}",
+        "messageId": "={{ $json.message_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": []
+        },
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      }
+    },
+    {
+      "id": "c7",
+      "name": "Telegram: оновити текст, кнопки лишити",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        -120
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $json.chat_id }}",
+        "messageId": "={{ $json.message_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Написав follow-up",
+                    "additionalFields": {
+                      "callback_data": "={{ 'f:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Відмова / мовчать",
+                    "additionalFields": {
+                      "callback_data": "={{ 'r:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Нагадати через 7 днів",
+                    "additionalFields": {
+                      "callback_data": "={{ 's:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      }
+    },
+    {
+      "id": "c8",
+      "name": "Telegram: закрити натискання",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $('Новий текст').item.json.query_id }}",
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Виклик із воркфлоу привʼязки": {
+      "main": [
+        [
+          {
+            "node": "Розібрати кнопку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Розібрати кнопку": {
+      "main": [
+        [
+          {
+            "node": "joboffer: записати дію",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "joboffer: записати дію": {
+      "main": [
+        [
+          {
+            "node": "Новий текст",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Новий текст": {
+      "main": [
+        [
+          {
+            "node": "Лишити кнопки?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Лишити кнопки?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: оновити текст, кнопки лишити",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: прибрати кнопки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: оновити текст, кнопки лишити": {
+      "main": [
+        [
+          {
+            "node": "Telegram: закрити натискання",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: прибрати кнопки": {
+      "main": [
+        [
+          {
+            "node": "Telegram: закрити натискання",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "joboffer-error"
+  },
+  "pinData": {}
+}
