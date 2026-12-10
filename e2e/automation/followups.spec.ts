@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import {
-  ADMIN_CHAT_ID, BLOCKED_CHAT_ID, apply, applicationStatus, callbackUpdate, callsTo, createUser, deleteUser, followupState,
-  issueLinkCode, linkChat, linkedChat, newChatId, postUpdate, resetFake, runDaily, sql, startUpdate, type TelegramCall,
+  ADMIN_CHAT_ID, BLOCKED_CHAT_ID, apply, applicationStatus, callbackUpdate, callsTo, createUser, deleteUser, failSentMarks, followupState,
+  issueLinkCode, linkChat, linkedChat, newChatId, postUpdate, resetFake, restoreSentMarks, runDaily, sql, startUpdate, type TelegramCall,
 } from "./support";
 
 // Усі сценарії ходять через справжній n8n зі справжніми воркфлоу з automation/n8n/ і справжній app; підмінено лише Telegram.
@@ -196,6 +196,30 @@ test.describe("збій у щоденному воркфлоу", () => {
       expect(followupState(blocked)).toBeNull();
     } finally {
       deleteUser(blocked);
+    }
+  });
+
+  test("joboffer не прийняв позначку sent: воркфлоу завершується помилкою, нічого не позначено, адмін усе одно знає про заблокований чат", async () => {
+    const good = createUser("sentfail");
+    const blocked = createUser("sentfail-blocked");
+    const goodChat = newChatId();
+    linkChat(good, goodChat);
+    apply(good, TITLE, COMPANY, 8);
+    linkChat(blocked, BLOCKED_CHAT_ID);
+    apply(blocked, TITLE, COMPANY, 9);
+    await resetFake();
+    failSentMarks();
+    try {
+      expect(runDaily()).toBe(false);
+      expect(await callsTo(goodChat, "sendMessage")).toHaveLength(1);
+      expect(followupState(good)).toBeNull();
+      const adminMessages = await callsTo(ADMIN_CHAT_ID, "sendMessage");
+      expect(adminMessages).toHaveLength(1);
+      expect(adminMessages[0]!.body.text).toContain(String(BLOCKED_CHAT_ID));
+    } finally {
+      restoreSentMarks();
+      deleteUser(blocked);
+      deleteUser(good);
     }
   });
 });

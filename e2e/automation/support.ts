@@ -43,6 +43,19 @@ export function deleteUser(email: string): void {
   sql(`delete from users where email = '${email}'`);
 }
 
+/** Тільки для тесту: тригер у БД стека валить запис `sent_at`, тож POST /automation/followups/sent відповідає 500. Код app не чіпаємо. */
+export function failSentMarks(): void {
+  sql(`create or replace function e2e_fail_sent() returns trigger language plpgsql as $$
+       begin if new.sent_at is not null then raise exception 'e2e: sent_at заблоковано'; end if; return new; end $$;
+       drop trigger if exists e2e_fail_sent on followup_actions;
+       create trigger e2e_fail_sent before update on followup_actions for each row execute function e2e_fail_sent()`);
+}
+
+/** Прибирає тригер з `failSentMarks`; викликати у `finally`. */
+export function restoreSentMarks(): void {
+  sql("drop trigger if exists e2e_fail_sent on followup_actions; drop function if exists e2e_fail_sent()");
+}
+
 let chatCounter = 0;
 /** Унікальний chat_id, щоб тести не сходилися на одному чаті. */
 export function newChatId(): number {
