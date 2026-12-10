@@ -161,12 +161,83 @@
       }
     },
     {
+      "id": "d8",
+      "name": "Повідомлення про збої надсилання",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Частковий збій (чат заблокував бота тощо) не валить воркфлоу: решті нагадування вже надіслано. Адмін дізнається з цього вузла\n// ще до позначки sent, тож звіт не пропаде, навіть якщо sent упаде (процес CLI завершується раніше за воркфлоу помилок).\nconst failed = $('Підсумок надсилання').first().json.failed;\nconst chatId = $env.JOBOFFER_ADMIN_CHAT_ID;\nif (failed.length === 0 || !chatId) return [{ json: { notify: false } }];\nconst clean = (s) => String(s).replace(/bot\\d+:[\\w-]+/g, 'bot***');\nconst lines = failed.map((f) => `• чат ${f.chat_id}: ${clean(f.error)}`);\nconst text = `⚠️ Воркфлоу «joboffer: щоденний follow-up»: не надіслано ${failed.length} нагадувань.\\n${lines.join('\\n')}`;\nreturn [{ json: { notify: true, chat_id: chatId, text: esc(text) } }];"
+      }
+    },
+    {
+      "id": "d10",
+      "name": "Є про що повідомити адміна?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d10-c",
+              "leftValue": "={{ $json.notify }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d9",
+      "name": "Telegram: повідомити адміна",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        -120
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "d6",
       "name": "Є що позначити?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1200,
+        1920,
         0
       ],
       "parameters": {
@@ -180,7 +251,7 @@
           "conditions": [
             {
               "id": "d6-c",
-              "leftValue": "={{ $json.action_ids.length }}",
+              "leftValue": "={{ $('Підсумок надсилання').first().json.action_ids.length }}",
               "operator": {
                 "type": "number",
                 "operation": "gt"
@@ -199,8 +270,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1440,
-        -120
+        2160,
+        0
       ],
       "parameters": {
         "method": "POST",
@@ -217,7 +288,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { action_ids: $json.action_ids } }}"
+        "jsonBody": "={{ { action_ids: $('Підсумок надсилання').first().json.action_ids } }}"
       },
       "credentials": {
         "httpHeaderAuth": {
@@ -227,41 +298,17 @@
       }
     },
     {
-      "id": "d8",
-      "name": "Повідомлення про збої надсилання",
+      "id": "d11",
+      "name": "Перевірити відповідь sent",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1680,
+        2400,
         0
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Частковий збій (чат заблокував бота тощо) не валить воркфлоу: решті нагадування вже надіслано й позначено.\n// Адмін дізнається одразу з цього вузла (процес CLI завершується раніше за воркфлоу помилок); справжні помилки (joboffer недоступний) падають у воркфлоу помилок.\nconst failed = $('Підсумок надсилання').first().json.failed;\nconst chatId = $env.JOBOFFER_ADMIN_CHAT_ID;\nif (failed.length === 0 || !chatId) return [];\nconst clean = (s) => String(s).replace(/bot\\d+:[\\w-]+/g, 'bot***');\nconst lines = failed.map((f) => `• чат ${f.chat_id}: ${clean(f.error)}`);\nconst text = `⚠️ Воркфлоу «joboffer: щоденний follow-up»: не надіслано ${failed.length} нагадувань.\\n${lines.join('\\n')}`;\nreturn [{ json: { chat_id: chatId, text: esc(text) } }];"
-      }
-    },
-    {
-      "id": "d9",
-      "name": "Telegram: повідомити адміна",
-      "type": "n8n-nodes-base.telegram",
-      "typeVersion": 1.2,
-      "position": [
-        1920,
-        0
-      ],
-      "parameters": {
-        "chatId": "={{ $json.chat_id }}",
-        "text": "={{ $json.text }}",
-        "additionalFields": {
-          "appendAttribution": false,
-          "parse_mode": "HTML"
-        }
-      },
-      "credentials": {
-        "telegramApi": {
-          "id": "joboffer-telegram",
-          "name": "joboffer: Telegram-бот"
-        }
+        "jsCode": "// /sent усе або нічого: будь-який не-200 лишає нагадування непозначеними, і завтра вони підуть удруге. Падаємо, щоб про це дізнався адмін.\nconst { statusCode } = $input.first().json;\nif (statusCode !== 200) throw new Error(`joboffer відповів ${statusCode} на позначку надісланих нагадувань`);\nreturn [{ json: { ok: true } }];"
       }
     }
   ],
@@ -325,6 +372,46 @@
       "main": [
         [
           {
+            "node": "Повідомлення про збої надсилання",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Повідомлення про збої надсилання": {
+      "main": [
+        [
+          {
+            "node": "Є про що повідомити адміна?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Є про що повідомити адміна?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: повідомити адміна",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Є що позначити?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: повідомити адміна": {
+      "main": [
+        [
+          {
             "node": "Є що позначити?",
             "type": "main",
             "index": 0
@@ -340,13 +427,6 @@
             "type": "main",
             "index": 0
           }
-        ],
-        [
-          {
-            "node": "Повідомлення про збої надсилання",
-            "type": "main",
-            "index": 0
-          }
         ]
       ]
     },
@@ -354,18 +434,7 @@
       "main": [
         [
           {
-            "node": "Повідомлення про збої надсилання",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Повідомлення про збої надсилання": {
-      "main": [
-        [
-          {
-            "node": "Telegram: повідомити адміна",
+            "node": "Перевірити відповідь sent",
             "type": "main",
             "index": 0
           }
