@@ -56,3 +56,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: CI e2e
         run: scripts/ci.sh e2e
+      # Справжній n8n + фейковий Telegram: другий стек (postgres, app, n8n), перший уже прибрано в кінці кроку e2e.
+      - name: CI automation
+        run: scripts/ci.sh automation
