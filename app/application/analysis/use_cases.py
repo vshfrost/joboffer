@@ -30,8 +30,8 @@ from application.ports.analysis import AnalysisUnitOfWork
 from application.ports.clock import Clock
 from application.ports.ids import IdGenerator
 from application.ports.prompts import PromptKey, Prompts
-from application.prompt_versions import PromptVersions
 from application.profile.use_cases import profile_data
+from application.prompt_versions import PromptVersions
 from domain.analysis.analysis import Analysis, Gap, JobAnalysis, apply_filters
 from domain.analysis.gap_analogues import Analogue, GapAnalogues
 from domain.analysis.gap_answer import GapAnswer, validate_answer
@@ -42,6 +42,7 @@ from domain.facts.ids import FactId
 from domain.facts.library import ordered, require_confirmed, require_existing
 from domain.shared.errors import InvalidValue, NotFound
 from domain.shared.fingerprint import text_fingerprint
+from domain.shared.model_name import model_name
 
 
 class AnalysisUseCases:
@@ -157,11 +158,28 @@ class AnalysisUseCases:
             profile = await uow.profiles.get(user)
             posting = "\n".join(filter(None, (job.title, job.company, job.text)))
             flags = apply_filters(analysis, profile, posting)
+            model = model_name(data.model)
+            prompt_version = None if self._versions is None else self._versions.analysis
             await uow.analyses.save(
-                user, AnalysisId(self._ids.new()), job.id, analysis, flags, now
+                user,
+                AnalysisId(self._ids.new()),
+                job.id,
+                analysis,
+                flags,
+                now,
+                model=model,
+                prompt_version=prompt_version,
             )
             await uow.commit()
-        return analysis_data(Analysis(job_number, analysis, flags, now), None)
+        saved = Analysis(
+            job_number,
+            analysis,
+            flags,
+            now,
+            model=model,
+            prompt_version=prompt_version,
+        )
+        return analysis_data(saved, None)
 
     async def answer_gap(
         self,
@@ -318,6 +336,8 @@ def analysis_data(
         flags=saved.flags,
         updated_at=saved.updated_at,
         stale_since=stale_since,
+        model=saved.model,
+        prompt_version=saved.prompt_version,
         gap_analogues=None
         if analysis.gap_analogues is None
         else tuple(

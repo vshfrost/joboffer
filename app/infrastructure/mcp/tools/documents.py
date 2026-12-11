@@ -38,6 +38,7 @@ from infrastructure.mcp.annotations import CREATE, READ
 from infrastructure.mcp.tools.analysis import AnalysisView, analysis_view
 from infrastructure.mcp.tools.facts import FactView, fact_view
 from infrastructure.mcp.tools.jobs import JobView, job_view
+from infrastructure.mcp.tools.model_field import MODEL
 from infrastructure.mcp.tools.photos import PhotoLinks, PhotoList, photo_list
 from infrastructure.mcp.tools.profile import Profile, profile_view
 
@@ -366,10 +367,11 @@ def register_document_tools(
                 description="Header photo the user picked (list_photos); null: no photo"
             ),
         ] = None,
+        model: Annotated[str | None, Field(description=MODEL)] = None,
     ) -> DocumentView:
         try:
             saved = await use_cases.save_cv(
-                current_actor(), job_id, _cv_data(cv), photo_id
+                current_actor(), job_id, _cv_data(cv), photo_id, model
             )
         except DomainError as error:
             raise ToolError(error.message) from error
@@ -438,10 +440,13 @@ def register_document_tools(
         fact_ids: Annotated[
             list[int], Field(description="All confirmed facts the letter uses")
         ],
+        model: Annotated[str | None, Field(description=MODEL)] = None,
     ) -> DocumentView:
         data = CoverLetterData(text=text, fact_ids=fact_ids)
         try:
-            saved = await use_cases.save_cover_letter(current_actor(), job_id, data)
+            saved = await use_cases.save_cover_letter(
+                current_actor(), job_id, data, model
+            )
         except DomainError as error:
             raise ToolError(error.message) from error
         return view(saved)

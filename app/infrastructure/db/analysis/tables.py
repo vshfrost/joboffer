@@ -41,6 +41,9 @@ class AnalysisRow(Base):
     flags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     details: Mapped[dict[str, Any]] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Яка модель написала аналіз і за якою версією промптів; NULL — старий запис чи не вказано.
+    model: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
 
 
 class GapAnswerRow(Base):

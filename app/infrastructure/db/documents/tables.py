@@ -56,6 +56,9 @@ class DocumentRow(Base):
     photo_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("photos.id", ondelete="SET NULL"), index=True
     )
+    # Яка модель написала документ і за якою версією промптів; NULL — старий запис чи не вказано.
+    model: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
 
 
 class DocumentCounterRow(Base):

@@ -42,6 +42,7 @@ from application.prep.quiz import QuizUseCases
 from application.prep.use_cases import PrepUseCases
 from application.prep.web import PrepWebUseCases
 from application.profile.use_cases import ProfileUseCases
+from application.prompt_versions import prompt_versions
 from application.scenarios.prompts import ScenarioPrompts
 from application.scenarios.use_cases import ScenarioUseCases
 from application.sources.filtered import FilteredJobUseCases
@@ -148,7 +149,8 @@ def build_container(
     templates = FileTemplates.load(settings.templates_dir)
     prep = PrepUseCases(unit_of_work, clock, ids, prompts)
     jobs = JobUseCases(unit_of_work, clock, ids)
-    analysis = AnalysisUseCases(unit_of_work, clock, ids, prompts)
+    versions = prompt_versions(prompts)
+    analysis = AnalysisUseCases(unit_of_work, clock, ids, prompts, versions)
     hasher = Argon2PasswordHasher()
     identity = IdentityUseCases(unit_of_work, clock, ids, hasher)
     policy = SessionPolicy(
@@ -250,6 +252,7 @@ def build_container(
                 PypdfInspector(PdftotextReader()),
                 FileDocuments(settings.documents_dir),
             ),
+            versions,
         ),
         document_downloads=DocumentDownloads(
             unit_of_work,

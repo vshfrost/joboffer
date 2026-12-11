@@ -73,6 +73,8 @@ class PostgresDocuments:
             lint=None if lint is None else _lint_to_json(lint),
             created_at=now,
             photo_id=None if photo_id is None else photo_id.value,
+            model=model,
+            prompt_version=prompt_version,
         )
         self._session.add(row)
         await self._session.flush()
@@ -197,6 +199,8 @@ def _to_domain(row: DocumentRow, job_number: int, photo_number: int | None) -> D
         created_at=row.created_at,
         lint=None if row.lint is None else _lint_from_json(row.lint),
         photo_number=photo_number,
+        model=row.model,
+        prompt_version=row.prompt_version,
     )
 
 

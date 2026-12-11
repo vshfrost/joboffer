@@ -64,6 +64,8 @@ class PostgresAnalyses:
             "flags": list(flags),
             "details": _details(analysis),
             "updated_at": now,
+            "model": model,
+            "prompt_version": prompt_version,
         }
         await self._session.execute(
             pg_insert(AnalysisRow)
@@ -177,4 +179,11 @@ def _to_domain(row: AnalysisRow, number: int) -> Analysis:
         keyword_facts=_keyword_facts(details.get("keyword_facts")),
         gap_analogues=_gap_analogues(details.get("gap_analogues")),
     )
-    return Analysis(number, analysis, tuple(row.flags), row.updated_at)
+    return Analysis(
+        number,
+        analysis,
+        tuple(row.flags),
+        row.updated_at,
+        model=row.model,
+        prompt_version=row.prompt_version,
+    )
