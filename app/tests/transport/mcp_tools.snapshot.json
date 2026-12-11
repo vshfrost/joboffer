@@ -10226,6 +10226,19 @@
         },
         "analysis": {
           "$ref": "#/$defs/AnalysisIn"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ID of the model that wrote this (e.g. the exact model ID from your system prompt); null: unknown. The server records the prompt version itself",
+          "title": "Model"
         }
       },
       "required": [
@@ -10479,6 +10492,19 @@
           },
           "title": "Fact Ids",
           "type": "array"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ID of the model that wrote this (e.g. the exact model ID from your system prompt); null: unknown. The server records the prompt version itself",
+          "title": "Model"
         }
       },
       "required": [
@@ -10981,6 +11007,19 @@
           "default": null,
           "description": "Header photo the user picked (list_photos); null: no photo",
           "title": "Photo Id"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ID of the model that wrote this (e.g. the exact model ID from your system prompt); null: unknown. The server records the prompt version itself",
+          "title": "Model"
         }
       },
       "required": [

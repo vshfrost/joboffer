@@ -28,7 +28,7 @@ OLD_ROWS = (
     '"salary_max_eur": null, "relocation": null, "reasons": [], "gaps": []}\', now())',
     "INSERT INTO documents (id, user_id, document_number, job_id, kind, version, content, created_at) "
     "VALUES (gen_random_uuid(), :user, 1, :job, 'cl', 1, "
-    '\'{"paragraphs": ["Dear team"], "fact_ids": [1]}\', now())',
+    '\'{"paragraphs": ["' + " ".join(["word"] * 160) + '"], "fact_ids": [1]}\', now())',
 )
 
 
@@ -58,7 +58,7 @@ async def old_database_after_migration(
             )
             columns = set(added.scalars())
         return (
-            (str(analysis.score), analysis.model, analysis.prompt_version),
+            (str(analysis.analysis.score), analysis.model, analysis.prompt_version),
             (document.kind.value, document.model, document.prompt_version),
             columns,
         )
