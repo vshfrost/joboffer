@@ -201,3 +201,6 @@ class Document:
     lint: LintReport | None = None
     # Номер фото в шапці CV; None — без фото (чи фото видалено після збереження).
     photo_number: int | None = None
+    # Яка модель написала документ і за якою версією промптів; None — старий запис чи не вказано.
+    model: str | None = None
+    prompt_version: str | None = None

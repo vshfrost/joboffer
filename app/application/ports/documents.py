@@ -35,6 +35,8 @@ class DocumentRepository(Protocol):
         number: int | None = None,
         lint: LintReport | None = None,
         photo_id: PhotoId | None = None,
+        model: str | None = None,
+        prompt_version: str | None = None,
     ) -> Document:
         """Зберігає нову версію: наступна для виду документа (CV чи лист) цієї вакансії, з 1.
         `number` не задано — наступний номер користувача (з 1); задано явно (перенос з v1) —

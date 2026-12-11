@@ -30,6 +30,7 @@ from application.ports.analysis import AnalysisUnitOfWork
 from application.ports.clock import Clock
 from application.ports.ids import IdGenerator
 from application.ports.prompts import PromptKey, Prompts
+from application.prompt_versions import PromptVersions
 from application.profile.use_cases import profile_data
 from domain.analysis.analysis import Analysis, Gap, JobAnalysis, apply_filters
 from domain.analysis.gap_analogues import Analogue, GapAnalogues
@@ -50,7 +51,9 @@ class AnalysisUseCases:
         clock: Clock,
         ids: IdGenerator,
         prompts: Prompts,
+        versions: PromptVersions | None = None,
     ) -> None:
+        self._versions = versions
         self._unit_of_work = unit_of_work
         self._clock = clock
         self._ids = ids

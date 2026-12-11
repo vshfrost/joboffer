@@ -49,6 +49,7 @@ from application.ports.clock import Clock
 from application.ports.documents import DocumentOutput, DocumentUnitOfWork
 from application.ports.ids import IdGenerator
 from application.ports.prompts import PromptKey, Prompts
+from application.prompt_versions import PromptVersions
 from application.profile.use_cases import profile_data
 from domain.documents.document import (
     CoverLetter,
@@ -129,7 +130,9 @@ class DocumentUseCases:
         ids: IdGenerator,
         prompts: Prompts,
         output: DocumentOutput,
+        versions: PromptVersions | None = None,
     ) -> None:
+        self._versions = versions
         self._unit_of_work = unit_of_work
         self._clock = clock
         self._ids = ids
@@ -227,6 +230,7 @@ class DocumentUseCases:
         job_number: int,
         data: CvData,
         photo_number: int | None = None,
+        model: str | None = None,
     ) -> DocumentData:
         """Перевіряє CV (як `check_cv`) й зберігає його з фото в шапці (`photo_number`; None — без
         фото); попередні CV цієї вакансії зникають разом з PDF. `InvalidValue` — некоректний
@@ -235,7 +239,11 @@ class DocumentUseCases:
         return await self._save(actor, job_number, data, photo_number)
 
     async def save_cover_letter(
-        self, actor: Actor, job_number: int, data: CoverLetterData
+        self,
+        actor: Actor,
+        job_number: int,
+        data: CoverLetterData,
+        model: str | None = None,
     ) -> DocumentData:
         """Те саме для листа: єдиний лист вакансії; CV для нього не обов'язкове. Помилки — як
         у `save_cv`."""

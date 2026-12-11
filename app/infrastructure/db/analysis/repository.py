@@ -52,6 +52,8 @@ class PostgresAnalyses:
         analysis: JobAnalysis,
         flags: tuple[str, ...],
         now: datetime,
+        model: str | None = None,
+        prompt_version: str | None = None,
     ) -> None:
         values = {
             "score": analysis.score,

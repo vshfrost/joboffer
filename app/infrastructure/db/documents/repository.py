@@ -50,6 +50,8 @@ class PostgresDocuments:
         number: int | None = None,
         lint: LintReport | None = None,
         photo_id: PhotoId | None = None,
+        model: str | None = None,
+        prompt_version: str | None = None,
     ) -> Document:
         given = await self._reserve_number(user_id, number)
         kind = DocumentKind.CV if isinstance(content, Cv) else DocumentKind.COVER_LETTER

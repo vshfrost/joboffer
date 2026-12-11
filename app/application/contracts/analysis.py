@@ -100,6 +100,8 @@ class AnalysisInput:
     candidate_asks: Sequence[str] = ()
     # Аналоги прогалин; None — не оцінено.
     gap_analogues: Sequence[GapAnaloguesInput] | None = None
+    # Назва моделі, що написала аналіз; None чи порожньо — не вказано.
+    model: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -128,6 +130,9 @@ class AnalysisData:
     keyword_facts: tuple[KeywordFactsData, ...] | None = None
     candidate_asks: tuple[str, ...] = ()
     gap_analogues: tuple[GapAnaloguesData, ...] | None = None
+    # Модель і версія промптів, з якими написано аналіз; None — старий запис чи не вказано.
+    model: str | None = None
+    prompt_version: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
