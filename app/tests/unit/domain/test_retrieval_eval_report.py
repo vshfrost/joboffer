@@ -1,6 +1,7 @@
 """Читання файлу-еталону, пошук за синонімами й звіт лише з номерів і чисел."""
 
 import json
+import re
 
 import pytest
 
@@ -58,7 +59,7 @@ def test_valid_file_is_parsed() -> None:
     ],
 )
 def test_broken_file_gives_clear_error(raw: str, place: str) -> None:
-    with pytest.raises(EvalFileError, match=place):
+    with pytest.raises(EvalFileError, match=re.escape(place)):
         parse_eval_set(raw)
 
 
