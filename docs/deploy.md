@@ -49,6 +49,34 @@ git ls-remote --tags --sort=-v:refname <remote> 'v*' | head -1
   `CLIENT_IP_HEADER=cf-connecting-ip` (для `app` і `agent`), `SIGNUP_MODE=invite` (для `app`); публічну адресу,
   дозволені Host-и й скриньку застосунку задає оператор в env-файлі.
 
+## Образ Postgres (pgvector)
+
+Образ бази — `pgvector/pgvector:0.8.7-pg18-trixie` (Postgres 18.7 на Debian trixie з розширенням `vector`); той самий
+тег у `infra/compose.yaml`, `infra/compose.prod.yaml` і `app/tests/support/postgres.py` (збіг перевіряє `scripts/ci.sh`).
+Том `joboffer-pgdata` лишається той самий: мажорна версія (18) і glibc (2.41) не змінюються, тож `pg_upgrade`,
+перебудова індексів і `ALTER DATABASE … REFRESH COLLATION VERSION` не потрібні. Розширення вмикає міграція, самого
+образу для цього замало.
+
+Перехід (`P` — скорочення; `/srv/joboffer/backups` будь-яка тека поза томом):
+
+```bash
+P="docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env"
+# 1. Бекап до зміни: дамп і копія тегу образу, що працює зараз
+mkdir -p /srv/joboffer/backups
+$P exec -T postgres pg_dump -U joboffer -Fc joboffer > /srv/joboffer/backups/joboffer-$(date +%F).dump
+$P images postgres   # запиши поточний тег: це тег відкату
+# 2. Перехід: git pull, потім перестворити лише базу
+git pull && $P up -d postgres
+# 3. Перевірка: версія ≥ 18.6, у логу нема WARNING про collation
+$P exec postgres psql -U joboffer -d joboffer -tc "select version()"
+$P logs postgres | grep -iE 'warning|collat' || echo "чисто"
+$P up -d --build
+```
+
+Відкат: поверни старий тег образу в `infra/compose.prod.yaml` (`postgres:18.6-trixie`), `$P up -d postgres`. Дані в томі
+сумісні в обидва боки (той самий мажор 18). Якщо том пошкоджено — зупини сервіси, `docker volume rm joboffer-pgdata`,
+підніми `postgres` і відновлення: `$P exec -T postgres pg_restore -U joboffer -d joboffer --clean --if-exists < /srv/joboffer/backups/joboffer-<дата>.dump`.
+
 ## Змінні оточення
 
 Лише імена; значення вписує оператор у `/etc/joboffer/env` (або `/etc/joboffer/gmail.env` для `mailsync`).

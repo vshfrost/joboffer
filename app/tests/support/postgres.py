@@ -15,7 +15,9 @@ from infrastructure.db.migrate import upgrade
 from tests.support.isolation import io_allowed
 from tests.support.postgres_port import postgres_host_binding
 
-POSTGRES_IMAGE = "postgres:18.6-trixie"  # той самий тег, що в infra/compose.yaml
+POSTGRES_IMAGE = (
+    "pgvector/pgvector:0.8.7-pg18-trixie"  # той самий тег, що в infra/compose.yaml
+)
 MIGRATIONS_TABLE = "alembic_version"
 FAST_SETTINGS = (
     "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
