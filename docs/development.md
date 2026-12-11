@@ -54,6 +54,17 @@ Postgres для integration-тестів і сценаріїв Gherkin (`app/tes
 `JOBOFFER_WEB_PUBLIC_URL` агента в dev-compose дорівнює `http://localhost:<JOBOFFER_WEB_PORT>`, тож `pdf_url` у відповідях MCP
 веде на порт веба цього стека. Адреси повернення Google (`infra/.env`) задай з тим самим портом.
 
+## Оцінка пошуку фактів
+
+`python -m bootstrap.rag_eval <файл.json>` (з `app/`) без мережі й LLM показує recall@5, recall@10 і precision@5 пошуку фактів
+за файлом-еталоном; пошук — словник синонімів `domain/triage/terms.py`. Формат файлу — `app/tests/fixtures/rag_eval_sample.json`:
+`requirements` (`id`, `text`, `correct_facts` — номери фактів) і `facts` (`id`, `text`).
+
+- Вимога без `correct_facts` рахується окремо й у середні не входить.
+- precision@5 ділиться на 5 завжди: знайдено менше п'яти фактів — решта місць хибні.
+- Вивід — лише номери й числа, без текстів: справжні дані в репо не кладуть, лише знеособлені приклади.
+- Зламаний чи відсутній файл — повідомлення в stderr і код виходу 2.
+
 ## Браузерні E2E (Playwright)
 
 `e2e/` — окремий npm-пакет (`@playwright/test`, TypeScript) із наскрізними сценаріями в Chromium: вхід, вакансії, профіль і локації,
