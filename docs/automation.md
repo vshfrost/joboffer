@@ -2,7 +2,8 @@
 
 joboffer сам вирішує, яким подачам пора нагадати про себе, і віддає їх n8n по HTTP із сервісним токеном. Дії користувача
 («написав follow-up», «відмова», «відкласти») повертаються тим самим API. Привʼязку чату користувач робить у профілі
-(«Сповіщення»), а бот підтверджує її маршрутом нижче. Сам Telegram-бот і workflow n8n — окремі задачі.
+(«Сповіщення»), а бот підтверджує її маршрутом нижче. Бот працює через n8n: воркфлоу лежать у `automation/n8n/` (розділ
+«Воркфлоу n8n»). Сам бот створює оператор у @BotFather.
 
 ## Правило
 
@@ -120,6 +121,78 @@ joboffer сам вирішує, яким подачам пора нагадат�
 
 Будь-яка помилка нічого не змінює: код не спалюється, стан користувачів не міняється.
 
+## Воркфлоу n8n
+
+n8n — лише оркестратор: ходить у joboffer по HTTP із сервісним токеном, доступу до бази нема. Воркфлоу — JSON у
+`automation/n8n/workflows/`, у dev-compose n8n працює під профілем `automation`.
+
+| Воркфлоу | id | Що робить |
+|---|---|---|
+| привʼязка Telegram | `joboffer-link` | єдиний вхід оновлень бота. `/start <код>` → `POST /automation/telegram/link` → відповідь у чат (привʼязано / код прострочено чи використано / чат уже в іншого користувача / невідомий код). Натискання кнопки передає воркфлоу кнопок. Інші повідомлення ігнорує |
+| щоденний follow-up | `joboffer-daily` | щодня о 10:00 за Мадридом `GET followups/due` → повідомлення на кожну подачу (вакансія, компанія, днів, посилання; кнопки «Написав follow-up», «Відмова / мовчать», «Нагадати через 7 днів») → `POST followups/sent` лише з надісланими. Тригер «Запустити вручну» дає `n8n execute` |
+| кнопки follow-up | `joboffer-callback` | `POST followups/<action_id>`, потім редагує повідомлення («✅ Записано: …», кнопки зникають). Повторне натискання: «Цю дію уже виконано» |
+| помилки | `joboffer-error` | будь-який воркфлоу при помилці пише адміну (`JOBOFFER_ADMIN_CHAT_ID`): назва воркфлоу, вузол, текст помилки, без стека й даних |
+
+Відхилення від «три окремі воркфлоу»:
+
+- Один бот = один вебхук, тож Telegram-тригер може бути лише один. Його тримає `joboffer-link`, а натискання кнопок
+  віддає `joboffer-callback` як піддій воркфлоу; сам `joboffer-callback` неактивний.
+- Нода Telegram не вміє динамічну клавіатуру (вираз у `inlineKeyboard` відкидається), тому кнопки статичні, рівно три, і
+  нагадування йде окремим повідомленням на кожну подачу, а не одним дайджестом на користувача.
+- Якщо відправка комусь не вдалася (чат заблокував бота), решті нагадування йдуть і позначаються надісланими, а адмін
+  отримує повідомлення з самого `joboffer-daily`. Звіт адміну йде ще до позначки `sent`. Справжні помилки (joboffer недоступний, будь-який не-200 на `followups/sent`, 5xx) падають у `joboffer-error`, а непозначені нагадування лишаються для наступного запуску.
+
+### Змінні
+
+| Змінна | Де | Що |
+|---|---|---|
+| `JOBOFFER_AUTOMATION_TOKEN` | `infra/.env` | сервісний токен (розділ «Токен»); потрапляє лише в credentials n8n |
+| `JOBOFFER_TELEGRAM_BOT_TOKEN` | `infra/.env` | токен бота від @BotFather; потрапляє лише в credentials n8n |
+| `JOBOFFER_ADMIN_CHAT_ID` | `infra/.env` | числовий chat_id адміна для повідомлень про збої (порожній: не повідомляти) |
+| `JOBOFFER_N8N_WEBHOOK_URL` | `infra/.env` | публічна https-адреса n8n з кінцевим «/»; на неї бот реєструє вебхук |
+| `JOBOFFER_N8N_PORT` | `infra/.env` | хостовий порт n8n (типово 5678; лише `127.0.0.1`) |
+| `JOBOFFER_TELEGRAM_API_BASE_URL` | оточення | лише для тестів: адреса фейкового Telegram; типово `https://api.telegram.org` |
+| `JOBOFFER_API_URL` | compose | `http://app:8797`, воркфлоу беруть з оточення n8n |
+
+Токени в JSON не потрапляють: воркфлоу посилаються на credentials за id (`joboffer-automation`, тип Header Auth;
+`joboffer-telegram`, тип Telegram API). Credentials створює `automation/n8n/import.mjs` з оточення одноразового сервісу
+`n8n-import` (через тимчасовий файл, який одразу видаляється), сервер n8n токенів в оточенні не має. CI перевіряє, що в
+`automation/n8n/` нема токенів, і що `n8n` у compose не має доступу до бази й токенів.
+
+### Імпорт і запуск
+
+```bash
+cp infra/.env.example infra/.env   # задай JOBOFFER_POSTGRES_PASSWORD, JOBOFFER_AUTOMATION_TOKEN, JOBOFFER_TELEGRAM_BOT_TOKEN, JOBOFFER_N8N_WEBHOOK_URL
+docker compose --profile automation -f infra/compose.yaml up -d --wait
+```
+
+`up` спершу запускає `n8n-import` (credentials і воркфлоу; активує `joboffer-link` і `joboffer-daily`), потім n8n. Редактор:
+`http://localhost:5678`. Змінив JSON воркфлоу чи токен — повтори імпорт і перезапусти n8n (активація набирає чинності лише
+після старту сервера):
+
+```bash
+docker compose --profile automation -f infra/compose.yaml run --rm n8n-import
+docker compose --profile automation -f infra/compose.yaml restart n8n
+```
+
+Імпорт перезаписує воркфлоу з репо: правки в редакторі n8n не зберігаються, міняй JSON у репо.
+
+### Підключення бота
+
+1. Оператор створює бота в @BotFather і вписує токен у `JOBOFFER_TELEGRAM_BOT_TOKEN`; імʼя бота без `@` — у
+   `JOBOFFER_TELEGRAM_BOT_USERNAME` (для посилання привʼязки); свій chat_id — у `JOBOFFER_ADMIN_CHAT_ID`.
+2. `JOBOFFER_N8N_WEBHOOK_URL` — публічна https-адреса, що веде на порт n8n (у dev — тунель; Telegram не шле на `localhost`).
+3. Після `up` n8n сам викликає `setWebhook` (secret_token перевіряє нода). Один бот — один вебхук: той самий бот не можна
+   підключити до двох n8n.
+4. У профілі joboffer: «Сповіщення» → код → посилання `t.me/<бот>?start=<код>` → Start → бот відповідає «Telegram підключено».
+
+### Перевірка
+
+`cd e2e && npm run test:automation` (стек compose-проєкту `joboffer-automation`: postgres, app, n8n, фейковий Telegram;
+`scripts/ci.sh automation` піднімає його сам). Сценарії: привʼязка (4 відповіді й ігнор), подача 8 днів тому → одне
+повідомлення з трьома кнопками, кнопки (`rejected`, `followed_up`, `snooze`, повтор), збій відправки → повідомлення адміну.
+Щоденний запуск у тесті — `docker compose exec n8n n8n execute --id=joboffer-daily`.
+
 ## Сховище
 
 Міграція `0040` додає `followup_channels.telegram_username`, унікальність `telegram_chat_id` (один чат — один
@@ -134,5 +207,5 @@ joboffer сам вирішує, яким подачам пора нагадат�
 
 - Посилання привʼязки показується один раз: після перезавантаження сторінки код уже не відновити, треба новий.
 - Використані й прострочені коди лишаються в `telegram_link_codes` (прибирання не робиться).
-- Сам бот (Telegram Bot API, webhook) і workflow n8n, що викликає `/automation/telegram/link`, — окрема задача.
+- Створення бота й токенів, деплой n8n у проді — окрема задача оператора (O-FU4); тут лише воркфлоу й dev-стек.
 - Частота запитів не обмежується в застосунку: захист від перебору токена — на краю (Cloudflare).

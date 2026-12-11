@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # CI-прогін. Той самий скрипт запускається локально і в GitHub Actions.
 #   scripts/ci.sh            → усе по черзі (app, web, infra, e2e)
-#   scripts/ci.sh app|web|infra|e2e → одна частина; у GitHub Actions кожна йде окремим паралельним job
+#   scripts/ci.sh app|web|infra|e2e|automation → одна частина; у GitHub Actions app, web, infra і e2e йдуть окремими паралельними job,
+#   automation — другим кроком job e2e
 # Секретів не потребує; потрібні uv (для app), Docker (для web, infra та e2e) і Node ≥ 22 (для e2e).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -224,6 +225,54 @@ assert set(t["environment"]) == {"JOBOFFER_ENVIRONMENT", "JOBOFFER_DATABASE_URL"
 assert t["depends_on"]["app"]["condition"] == "service_healthy", t["depends_on"]
 '
 
+step "infra: n8n — профіль automation, закріплений образ, без доступу до бази, порт лише на 127.0.0.1"
+default_set="$(JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose --env-file /dev/null -f infra/compose.yaml config --services)"
+grep -qx "n8n" <<<"$default_set" && { echo "n8n потрапляє в набір сервісів за замовчуванням (без --profile automation)" >&2; exit 1; }
+JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose --env-file /dev/null --profile automation -f infra/compose.yaml config --format json | python3 -c '
+import json, re, sys
+svc = json.load(sys.stdin)["services"]
+n = svc["n8n"]
+assert n["profiles"] == ["automation"], n.get("profiles")
+assert re.fullmatch(r"n8nio/n8n:\d+\.\d+\.\d+", n["image"]), n["image"]
+(port,) = n["ports"]
+assert (port["host_ip"], port["published"], port["target"]) == ("127.0.0.1", "5678", 5678), port
+env = n["environment"]
+# n8n лише оркестратор: до бази ходить тільки app, а токени живуть у credentials n8n, не в оточенні сервера.
+assert not [k for k in env if k.startswith(("JOBOFFER_DATABASE", "DB_", "POSTGRES", "JOBOFFER_AUTOMATION_TOKEN", "JOBOFFER_TELEGRAM_BOT_TOKEN"))], sorted(env)
+assert "postgres" not in n.get("depends_on", {}), n["depends_on"]
+assert env["JOBOFFER_API_URL"] == "http://app:8797", env["JOBOFFER_API_URL"]
+assert env["GENERIC_TIMEZONE"] == "Europe/Madrid", env["GENERIC_TIMEZONE"]
+# Імпорт воркфлоу: той самий образ, теж без бази; токени бачить лише він, і n8n стартує після його успішного завершення.
+imp = svc["n8n-import"]
+assert imp["profiles"] == ["automation"] and imp["image"] == n["image"], (imp.get("profiles"), imp["image"])
+assert not [k for k in imp["environment"] if k.startswith(("JOBOFFER_DATABASE", "DB_", "POSTGRES"))], sorted(imp["environment"])
+assert "postgres" not in imp.get("depends_on", {}), imp["depends_on"]
+assert n["depends_on"]["n8n-import"]["condition"] == "service_completed_successfully", n["depends_on"]
+'
+
+step "infra: у automation/n8n/ нема токенів і паролів (воркфлоу беруть їх лише з credentials n8n і оточення)"
+# Патерни: токен бота Telegram, літеральний Bearer, значення полів token/secret/password/apikey (вирази `=…` і `{{…}}` дозволені).
+n8n_secret_patterns=(
+  '[0-9]{6,}:[A-Za-z0-9_-]{30,}'
+  'Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{16,}'
+  '"[A-Za-z_]*(token|secret|password|apikey|api_key)"[[:space:]]*:[[:space:]]*"[^"={ ][^"]{11,}"'
+)
+# Самоперевірка: кожен патерн справді ловить зразок, інакше перевірка нижче була б порожньою.
+n8n_secret_samples=(
+  '"url": "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage"'
+  '"Authorization": "Bearer abcdefghijklmnopqrstuvwxyz012345"'
+  '"accessToken": "abcdefghijklmnopqrstuvwxyz012345"'
+)
+for i in "${!n8n_secret_patterns[@]}"; do
+  grep -Eiq -- "${n8n_secret_patterns[$i]}" <<<"${n8n_secret_samples[$i]}" || { echo "патерн токенів №$i не ловить зразок: перевірка зламана" >&2; exit 1; }
+done
+for pattern in "${n8n_secret_patterns[@]}"; do
+  if grep -rEin -- "$pattern" automation/n8n; then
+    echo "в automation/n8n/ знайдено схоже на токен чи пароль (рядки вище): токени лише в credentials n8n й оточенні" >&2
+    exit 1
+  fi
+done
+
 step "infra: Caddyfile веба валідний"
 docker run --rm -v "$repo/infra/web/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.7-alpine \
   caddy validate --config /etc/caddy/Caddyfile
@@ -255,13 +304,39 @@ step "e2e: сценарії користувача в Chromium (Playwright)"
 (cd e2e && npx playwright test)
 }
 
+automation() {
+cd "$repo"
+
+step "automation: залежності e2e і типи"
+(cd e2e && npm ci --no-audit --no-fund && npm run typecheck)
+
+step "automation: стек compose (postgres, app, n8n з імпортом воркфлоу, фейковий Telegram)"
+# Лише тестові значення, не секрет. Власне імʼя проєкту й порти: назовні лише n8n і фейковий Telegram на 127.0.0.1.
+export JOBOFFER_POSTGRES_PASSWORD="e2e-test-only"
+export JOBOFFER_AUTOMATION_TOKEN="e2e-automation-token-test-only-0123456789"
+export JOBOFFER_TELEGRAM_BOT_TOKEN="123456:e2e-test-only-bot-token"
+export JOBOFFER_TELEGRAM_API_BASE_URL="http://fake-telegram:8081"
+export JOBOFFER_ADMIN_CHAT_ID="424242"
+export JOBOFFER_N8N_PORT="${JOBOFFER_N8N_PORT:-18678}"
+export JOBOFFER_FAKE_TELEGRAM_PORT="${JOBOFFER_FAKE_TELEGRAM_PORT:-18679}"
+# --env-file /dev/null: результат не залежить від локального infra/.env.
+auto_compose=(docker compose --env-file /dev/null -p joboffer-automation --profile automation -f infra/compose.yaml -f infra/compose.automation-test.yaml)
+trap 'status=$?; [ "$status" -eq 0 ] || "${auto_compose[@]}" logs --tail=80 >&2; "${auto_compose[@]}" down -v >/dev/null 2>&1; exit "$status"' EXIT
+"${auto_compose[@]}" build app
+"${auto_compose[@]}" up -d --wait postgres app n8n fake-telegram
+
+step "automation: сценарії n8n (привʼязка чату, дайджест, кнопки, збій) проти фейкового Telegram"
+(cd e2e && npm run test:automation)
+}
+
 case "${1:-all}" in
   app) app ;;
   web) web ;;
   infra) infra ;;
   e2e) e2e ;;
-  all) app; web; infra; e2e ;;
-  *) echo "використання: scripts/ci.sh [app|web|infra|e2e]" >&2; exit 2 ;;
+  automation) automation ;;
+  all) app; web; infra; e2e; automation ;;
+  *) echo "використання: scripts/ci.sh [app|web|infra|e2e|automation]" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m✔ CI пройдено (%s)\033[0m\n' "${1:-all}"

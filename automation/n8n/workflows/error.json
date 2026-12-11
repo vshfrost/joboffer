@@ -1,0 +1,84 @@
+{
+  "id": "joboffer-error",
+  "name": "joboffer: збої воркфлоу",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e1",
+      "name": "Збій воркфлоу",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2",
+      "name": "Текст для адміна",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Без стека й даних запиту: лише що впало, де і чому. Немає JOBOFFER_ADMIN_CHAT_ID — повідомляти нікому.\nconst chatId = $env.JOBOFFER_ADMIN_CHAT_ID;\nif (!chatId) return [];\nconst { workflow, execution } = $input.first().json;\nconst text = [\n  `⚠️ Збій воркфлоу «${workflow?.name ?? '?'}»`,\n  `Вузол: ${execution?.lastNodeExecuted ?? '—'}`,\n  `Помилка: ${execution?.error?.message ?? '—'}`,\n  `Запуск: ${execution?.url ?? execution?.id ?? '—'}`,\n].join('\\n');\nreturn [{ json: { chat_id: chatId, text: esc(text) } }];"
+      }
+    },
+    {
+      "id": "e3",
+      "name": "Telegram: повідомити адміна",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Збій воркфлоу": {
+      "main": [
+        [
+          {
+            "node": "Текст для адміна",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Текст для адміна": {
+      "main": [
+        [
+          {
+            "node": "Telegram: повідомити адміна",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

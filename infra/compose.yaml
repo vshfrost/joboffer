@@ -136,6 +136,52 @@ services:
     depends_on:
       app: { condition: service_healthy }
 
+  # Разовий імпорт credentials і воркфлоу в n8n (automation/n8n/import.mjs). Токени живуть лише тут і в самому n8n
+  # (зашифровані credentials у томі); сервер n8n їх у середовищі не має. Запускається перед n8n щоразу.
+  n8n-import:
+    profiles: ["automation"]
+    image: n8nio/n8n:1.123.100
+    restart: "no"
+    entrypoint: ["node", "/automation/import.mjs"]
+    environment:
+      JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:-}
+      JOBOFFER_TELEGRAM_BOT_TOKEN: ${JOBOFFER_TELEGRAM_BOT_TOKEN:-}
+      JOBOFFER_TELEGRAM_API_BASE_URL: ${JOBOFFER_TELEGRAM_API_BASE_URL:-}
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ../automation/n8n:/automation:ro
+
+  # n8n (профіль automation): оркестратор follow-up нагадувань у Telegram. Ходить у app лише по HTTP із сервісним
+  # токеном (credentials n8n); до бази доступу нема. Воркфлоу лежать у automation/n8n/ (див. docs/automation.md).
+  #   docker compose --profile automation -f infra/compose.yaml up -d
+  # Секрети (JOBOFFER_AUTOMATION_TOKEN, JOBOFFER_TELEGRAM_BOT_TOKEN) у цей сервіс не передаються.
+  n8n:
+    profiles: ["automation"]
+    image: n8nio/n8n:1.123.100
+    environment:
+      GENERIC_TIMEZONE: Europe/Madrid
+      TZ: Europe/Madrid
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"  # dev по http://localhost
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"  # воркфлоу читають JOBOFFER_API_URL і JOBOFFER_ADMIN_CHAT_ID (не секрети)
+      # Публічна https-адреса n8n, на яку Telegram шле оновлення (setWebhook); у dev типова адреса — лише для тестів.
+      WEBHOOK_URL: ${JOBOFFER_N8N_WEBHOOK_URL:-http://localhost:5678/}
+      JOBOFFER_API_URL: http://app:8797
+      JOBOFFER_ADMIN_CHAT_ID: ${JOBOFFER_ADMIN_CHAT_ID:-}
+    volumes:
+      - n8n-data:/home/node/.n8n
+    depends_on:
+      app: { condition: service_healthy }
+      n8n-import: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:${JOBOFFER_N8N_PORT:-5678}:5678"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5678/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   # Vite dev-сервер. Спершу встановити залежності: scripts/web.sh ci
   web:
     image: node:24.21.0-alpine
@@ -157,3 +203,4 @@ services:
 volumes:
   postgres-data:
   documents-data:
+  n8n-data:
