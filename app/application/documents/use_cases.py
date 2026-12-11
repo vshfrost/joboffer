@@ -50,6 +50,7 @@ from application.ports.documents import DocumentOutput, DocumentUnitOfWork
 from application.ports.ids import IdGenerator
 from application.ports.prompts import PromptKey, Prompts
 from application.profile.use_cases import profile_data
+from application.prompt_versions import PromptVersions
 from domain.documents.document import (
     CoverLetter,
     Cv,
@@ -83,6 +84,7 @@ from domain.photos.ids import PhotoId
 from domain.photos.photo import StoredPhoto, suggested_photo
 from domain.profile.contacts import Contacts
 from domain.shared.errors import InvalidValue, NotFound
+from domain.shared.model_name import model_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,15 +123,25 @@ class _Options:
     must_have: tuple[MustHaveEntry, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _Record:
+    """Що записується про автора документа: назва моделі від агента й версія промптів від сервера."""
+
+    model: str | None
+    prompt_version: str | None
+
+
 class DocumentUseCases:
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         unit_of_work: Callable[[], DocumentUnitOfWork],
         clock: Clock,
         ids: IdGenerator,
         prompts: Prompts,
         output: DocumentOutput,
+        versions: PromptVersions | None = None,
     ) -> None:
+        self._versions = versions
         self._unit_of_work = unit_of_work
         self._clock = clock
         self._ids = ids
@@ -227,19 +239,36 @@ class DocumentUseCases:
         job_number: int,
         data: CvData,
         photo_number: int | None = None,
+        model: str | None = None,
     ) -> DocumentData:
         """Перевіряє CV (як `check_cv`) й зберігає його з фото в шапці (`photo_number`; None — без
         фото); попередні CV цієї вакансії зникають разом з PDF. `InvalidValue` — некоректний
         документ, факти, фото чи зауваження перевірок (нічого не збережено і не видалено);
         `NotFound` — вакансії нема чи вона чужа."""
-        return await self._save(actor, job_number, data, photo_number)
+        return await self._save(
+            actor,
+            job_number,
+            data,
+            photo_number,
+            _Record(model, self._versions.cv if self._versions else None),
+        )
 
     async def save_cover_letter(
-        self, actor: Actor, job_number: int, data: CoverLetterData
+        self,
+        actor: Actor,
+        job_number: int,
+        data: CoverLetterData,
+        model: str | None = None,
     ) -> DocumentData:
         """Те саме для листа: єдиний лист вакансії; CV для нього не обов'язкове. Помилки — як
         у `save_cv`."""
-        return await self._save(actor, job_number, data, None)
+        return await self._save(
+            actor,
+            job_number,
+            data,
+            None,
+            _Record(model, self._versions.cover_letter if self._versions else None),
+        )
 
     async def list_documents(
         self, actor: Actor, job_number: int
@@ -343,6 +372,7 @@ class DocumentUseCases:
         job_number: int,
         raw: CvData | CoverLetterData,
         photo_number: int | None,
+        record: _Record,
     ) -> DocumentData:
         user = actor.user_id
         async with self._unit_of_work() as uow:
@@ -362,6 +392,8 @@ class DocumentUseCases:
                 self._clock.now(),
                 lint=ready.report,
                 photo_id=ready.photo_id,
+                model=model_name(record.model),
+                prompt_version=record.prompt_version,
             )
             await self._output.files.write(saved.id, ready.pdf)
             replaced = await uow.documents.delete_for_job(
@@ -579,6 +611,8 @@ def _data(document: Document) -> DocumentData:
         created_at=document.created_at,
         lint=None if document.lint is None else _lint_data(document.lint),
         photo_number=document.photo_number,
+        model=document.model,
+        prompt_version=document.prompt_version,
     )
 
 

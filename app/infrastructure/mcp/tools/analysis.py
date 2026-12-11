@@ -5,6 +5,8 @@
 Тексти помилок і ліміти довжин — у домені. `job_id` — номер вакансії в межах користувача.
 """
 
+from typing import Annotated
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
@@ -25,6 +27,7 @@ from infrastructure.mcp.actor import current_actor
 from infrastructure.mcp.annotations import READ, WRITE
 from infrastructure.mcp.tools.facts import FactView, fact_view
 from infrastructure.mcp.tools.jobs import JobView, job_view
+from infrastructure.mcp.tools.model_field import MODEL
 from infrastructure.mcp.tools.profile import (
     Profile,
     SeniorityName,
@@ -233,7 +236,11 @@ def register_analysis_tools(
         description=prompts.get(PromptKey.MCP_TOOL_SAVE_ANALYSIS),
         annotations=WRITE,
     )
-    async def save_analysis(job_id: int, analysis: AnalysisIn) -> SavedAnalysisView:
+    async def save_analysis(
+        job_id: int,
+        analysis: AnalysisIn,
+        model: Annotated[str | None, Field(description=MODEL)] = None,
+    ) -> SavedAnalysisView:
         data = AnalysisInput(
             score=analysis.score,
             summary=analysis.summary,
@@ -256,6 +263,7 @@ def register_analysis_tools(
                 for item in analysis.gaps
             ],
             keyword_facts=analysis.keyword_facts,
+            model=model,
             gap_analogues=None
             if analysis.gap_analogues is None
             else [

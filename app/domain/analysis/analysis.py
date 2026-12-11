@@ -166,6 +166,9 @@ class Analysis:
     analysis: JobAnalysis
     flags: tuple[str, ...]
     updated_at: datetime
+    # Яка модель написала аналіз і за якою версією промптів; None — старий запис чи не вказано.
+    model: str | None = None
+    prompt_version: str | None = None
 
     @property
     def filters_passed(self) -> bool:

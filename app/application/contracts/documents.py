@@ -198,6 +198,9 @@ class DocumentData:
     lint: LintData | None = None
     # Номер фото в шапці CV; None — без фото.
     photo_number: int | None = None
+    # Модель і версія промптів, з якими написано документ; None — старий запис чи не вказано.
+    model: str | None = None
+    prompt_version: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
