@@ -1,0 +1,17 @@
+{
+  "requirements": [
+    {"id": 1, "text": "Strong Python and Django experience", "correct_facts": [1]},
+    {"id": 2, "text": "Kafka or RabbitMQ", "correct_facts": [3]},
+    {"id": 3, "text": "Python and SEPA knowledge", "correct_facts": [6, 4]},
+    {"id": 4, "text": "Team leadership", "correct_facts": [4]},
+    {"id": 5, "text": "Fluent in English", "correct_facts": []}
+  ],
+  "facts": [
+    {"id": 1, "text": "Wrote backend services in Python and Django for a payments team."},
+    {"id": 2, "text": "Ran PostgreSQL and Redis in production with Docker."},
+    {"id": 3, "text": "Built event pipelines on Kafka and RabbitMQ."},
+    {"id": 4, "text": "Led a team of five engineers."},
+    {"id": 5, "text": "Deployed services to AWS with Terraform and Kubernetes."},
+    {"id": 6, "text": "Maintained a Python SDK for SEPA payments."}
+  ]
+}
