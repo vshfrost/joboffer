@@ -114,15 +114,21 @@ export interface TelegramCall {
   message_id?: number;
 }
 
+/**
+ * Без повторного використання зʼєднань. `runDaily` блокує подію Node (execFileSync) довше за keepAliveTimeout сервера (5 с):
+ * сервер закриває простій, а клієнт цього не встигає побачити й шле наступний запит у мертвий сокет («fetch failed, other side closed»).
+ */
+const NO_REUSE = { connection: "close" };
+
 const fakeUrl = () => `http://127.0.0.1:${required("JOBOFFER_FAKE_TELEGRAM_PORT")}`;
 const n8nUrl = () => `http://127.0.0.1:${required("JOBOFFER_N8N_PORT")}`;
 
 export async function fakeState(): Promise<{ requests: TelegramCall[]; webhook: { url: string; secret_token: string } }> {
-  return (await fetch(`${fakeUrl()}/__requests`)).json();
+  return (await fetch(`${fakeUrl()}/__requests`, { headers: NO_REUSE })).json();
 }
 
 export async function resetFake(): Promise<void> {
-  await fetch(`${fakeUrl()}/__requests`, { method: "DELETE" });
+  await fetch(`${fakeUrl()}/__requests`, { method: "DELETE", headers: NO_REUSE });
 }
 
 /** Виклики бота, адресовані в чат (sendMessage, editMessageText) чи з методом без чату (answerCallbackQuery). */
@@ -138,7 +144,7 @@ export async function postUpdate(update: Record<string, unknown>): Promise<void>
   const target = new URL(webhook.url);
   const response = await fetch(`${n8nUrl()}${target.pathname}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": webhook.secret_token },
+    headers: { ...NO_REUSE, "content-type": "application/json", "x-telegram-bot-api-secret-token": webhook.secret_token },
     body: JSON.stringify(update),
   });
   if (!response.ok) throw new Error(`вебхук n8n відповів ${response.status}`);
