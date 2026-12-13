@@ -128,3 +128,9 @@ PostgreSQL через async SQLAlchemy + psycopg 3. Адреса — `JOBOFFER_D
 - Застосувати: `cd app && JOBOFFER_DATABASE_URL=… uv run python -m bootstrap.migrate`
   (`alembic upgrade` навмисно не працює: оточення читає лише bootstrap). Контейнер робить це перед стартом.
 - Integration-тести піднімають Postgres через testcontainers (потрібен Docker).
+
+### Перевірка секретів
+
+З кореня повного клону на Linux x86_64 запусти `scripts/check-secrets.sh`. Скрипт перевіряє SHA-256 архіву Gitleaks, сканує історію всіх локально доступних гілок і тегів та робочі файли, включно з новими неігнорованими файлами.
+
+Запусти `python3 scripts/check-env-examples.py`, щоб перевірити приклади в `docs/` та `infra/*.example`. Для секретних змінних залишай порожнє значення або використовуй точну заглушку `change-me`, `change-me-at-least-32-characters-long` чи `e2e-test-only`.

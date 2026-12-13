@@ -61,6 +61,13 @@ scripts/web.sh run test -- --coverage --maxWorkers=100%
 infra() {
 cd "$repo"
 
+step "infra: секрети в історії Git і робочому дереві"
+scripts/check-secrets.sh
+
+step "infra: секретні змінні в документації й шаблонах"
+python3 scripts/tests/test_env_examples.py
+python3 scripts/check-env-examples.py
+
 step "infra: compose-конфіг валідний"
 # Placeholder лише для інтерполяції: справжній пароль — в infra/.env, у CI він не потрібен.
 JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose -f infra/compose.yaml config -q
