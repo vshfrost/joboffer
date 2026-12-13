@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Пароль локального користувача, якого створює тимчасовий стек Playwright.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^e2e/(automation/support|support/stack)\.ts$''']
+regexes = ['''^E2e-Passw0rd-123$''']
