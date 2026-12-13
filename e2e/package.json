@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:automation": "playwright test -c playwright.automation.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

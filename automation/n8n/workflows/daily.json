@@ -1,0 +1,451 @@
+{
+  "id": "joboffer-daily",
+  "name": "joboffer: щоденний follow-up",
+  "active": true,
+  "nodes": [
+    {
+      "id": "d1",
+      "name": "Щодня о 10:00 (Мадрид)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d0",
+      "name": "Запустити вручну",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d2",
+      "name": "joboffer: кому пора нагадати",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.JOBOFFER_API_URL }}/automation/followups/due",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "joboffer-automation",
+          "name": "joboffer: сервісний токен автоматизації"
+        }
+      }
+    },
+    {
+      "id": "d3",
+      "name": "Зібрати нагадування",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Одне повідомлення на подачу: кнопки Telegram-ноди статичні (рівно три), тож дайджест користувача — це кілька повідомлень поспіль.\nconst { statusCode, body } = $input.first().json;\nif (statusCode !== 200) throw new Error(`joboffer відповів ${statusCode} на список нагадувань`);\nconst out = [];\nfor (const user of body.users) {\n  for (const it of user.items) {\n    const text = `Подача без відповіді: пора нагадати про себе.\\n\\n${it.title ?? 'Без назви'} — ${it.company ?? 'компанія не вказана'}\\n${it.days_since_applied} дн. тому · ${it.job_url}`;\n    out.push({ json: { chat_id: user.chat_id, text: esc(text), action_id: it.action_id } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "d4",
+      "name": "Telegram: надіслати нагадування",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        },
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Написав follow-up",
+                    "additionalFields": {
+                      "callback_data": "={{ 'f:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Відмова / мовчать",
+                    "additionalFields": {
+                      "callback_data": "={{ 'r:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Нагадати через 7 днів",
+                    "additionalFields": {
+                      "callback_data": "={{ 's:' + $json.action_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d5",
+      "name": "Підсумок надсилання",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Надсилання поодинці: чат, що заблокував бота, не відбирає нагадування в інших. Позначаємо лише надіслане.\nconst digests = $('Зібрати нагадування').all();\nconst ok = [];\nconst failed = [];\n$input.all().forEach((r, i) => {\n  const digest = digests[r.pairedItem?.item ?? i].json;\n  if (r.json.error) failed.push({ chat_id: digest.chat_id, error: r.json.error.message ?? String(r.json.error) });\n  else ok.push(digest.action_id);\n});\nreturn [{ json: { action_ids: ok, failed } }];"
+      }
+    },
+    {
+      "id": "d8",
+      "name": "Повідомлення про збої надсилання",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Частковий збій (чат заблокував бота тощо) не валить воркфлоу: решті нагадування вже надіслано. Адмін дізнається з цього вузла\n// ще до позначки sent, тож звіт не пропаде, навіть якщо sent упаде (процес CLI завершується раніше за воркфлоу помилок).\nconst failed = $('Підсумок надсилання').first().json.failed;\nconst chatId = $env.JOBOFFER_ADMIN_CHAT_ID;\nif (failed.length === 0 || !chatId) return [{ json: { notify: false } }];\nconst clean = (s) => String(s).replace(/bot\\d+:[\\w-]+/g, 'bot***');\nconst lines = failed.map((f) => `• чат ${f.chat_id}: ${clean(f.error)}`);\nconst text = `⚠️ Воркфлоу «joboffer: щоденний follow-up»: не надіслано ${failed.length} нагадувань.\\n${lines.join('\\n')}`;\nreturn [{ json: { notify: true, chat_id: chatId, text: esc(text) } }];"
+      }
+    },
+    {
+      "id": "d10",
+      "name": "Є про що повідомити адміна?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d10-c",
+              "leftValue": "={{ $json.notify }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d9",
+      "name": "Telegram: повідомити адміна",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        -120
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d6",
+      "name": "Є що позначити?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d6-c",
+              "leftValue": "={{ $('Підсумок надсилання').first().json.action_ids.length }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d7",
+      "name": "joboffer: позначити надісланими",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.JOBOFFER_API_URL }}/automation/followups/sent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { action_ids: $('Підсумок надсилання').first().json.action_ids } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "joboffer-automation",
+          "name": "joboffer: сервісний токен автоматизації"
+        }
+      }
+    },
+    {
+      "id": "d11",
+      "name": "Перевірити відповідь sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// /sent усе або нічого: будь-який не-200 лишає нагадування непозначеними, і завтра вони підуть удруге. Падаємо, щоб про це дізнався адмін.\nconst { statusCode } = $input.first().json;\nif (statusCode !== 200) throw new Error(`joboffer відповів ${statusCode} на позначку надісланих нагадувань`);\nreturn [{ json: { ok: true } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Щодня о 10:00 (Мадрид)": {
+      "main": [
+        [
+          {
+            "node": "joboffer: кому пора нагадати",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запустити вручну": {
+      "main": [
+        [
+          {
+            "node": "joboffer: кому пора нагадати",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "joboffer: кому пора нагадати": {
+      "main": [
+        [
+          {
+            "node": "Зібрати нагадування",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Зібрати нагадування": {
+      "main": [
+        [
+          {
+            "node": "Telegram: надіслати нагадування",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: надіслати нагадування": {
+      "main": [
+        [
+          {
+            "node": "Підсумок надсилання",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Підсумок надсилання": {
+      "main": [
+        [
+          {
+            "node": "Повідомлення про збої надсилання",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Повідомлення про збої надсилання": {
+      "main": [
+        [
+          {
+            "node": "Є про що повідомити адміна?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Є про що повідомити адміна?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: повідомити адміна",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Є що позначити?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: повідомити адміна": {
+      "main": [
+        [
+          {
+            "node": "Є що позначити?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Є що позначити?": {
+      "main": [
+        [
+          {
+            "node": "joboffer: позначити надісланими",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "joboffer: позначити надісланими": {
+      "main": [
+        [
+          {
+            "node": "Перевірити відповідь sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "errorWorkflow": "joboffer-error"
+  },
+  "pinData": {}
+}

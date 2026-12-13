@@ -1,0 +1,32 @@
+# Тестовий стек сценарію автоматизації (n8n + фейковий Telegram), поверх infra/compose.yaml; без веба й агента.
+#   docker compose --env-file /dev/null -p joboffer-automation --profile automation \
+#     -f infra/compose.yaml -f infra/compose.automation-test.yaml up -d --build --wait postgres app n8n fake-telegram
+# Запускає все це scripts/ci.sh automation. Усі значення тут і в ньому — тестові, не секрети.
+services:
+  postgres:
+    ports: !reset []
+  app:
+    ports: !reset []
+    environment:
+      JOBOFFER_AUTOMATION_TOKEN: ${JOBOFFER_AUTOMATION_TOKEN:?задай тестовий JOBOFFER_AUTOMATION_TOKEN}
+      JOBOFFER_TELEGRAM_BOT_USERNAME: joboffer_e2e_bot
+      JOBOFFER_WEB_PUBLIC_URL: https://jobs.e2e.example
+    healthcheck:
+      # CMD-SHELL замість CMD: Podman розбиває аргумент `python -c "import …; …"` по `;`, і перевірка завжди падає.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8797/healthz')\""]
+  fake-telegram:
+    profiles: ["automation"]
+    image: node:24.21.0-alpine
+    user: node
+    command: ["node", "/fake-telegram.mjs"]
+    environment:
+      FAKE_TELEGRAM_TOKEN: ${JOBOFFER_TELEGRAM_BOT_TOKEN:?задай тестовий JOBOFFER_TELEGRAM_BOT_TOKEN}
+      FAKE_TELEGRAM_BLOCKED_CHAT: ${FAKE_TELEGRAM_BLOCKED_CHAT:-666666}
+    volumes:
+      - ../e2e/automation/fake-telegram.mjs:/fake-telegram.mjs:ro
+    ports: ["127.0.0.1:${JOBOFFER_FAKE_TELEGRAM_PORT:-18679}:8081"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8081/__requests"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

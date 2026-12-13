@@ -1,0 +1,238 @@
+{
+  "id": "joboffer-link",
+  "name": "joboffer: привʼязка Telegram",
+  "active": true,
+  "nodes": [
+    {
+      "id": "l1",
+      "name": "Telegram: оновлення",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      },
+      "webhookId": "joboffer-telegram"
+    },
+    {
+      "id": "l2",
+      "name": "Натиснута кнопка?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "l2-c",
+              "leftValue": "={{ !!$json.callback_query }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "l3",
+      "name": "Воркфлоу: кнопки follow-up",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        -120
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "joboffer-callback",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "l4",
+      "name": "Розібрати /start",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Лише приватний чат і повідомлення виду `/start <код>`; усе інше бот ігнорує.\nconst m = $input.first().json.message;\nconst match = /^\\/start(?:@\\w+)?\\s+(\\S+)$/.exec((m?.text ?? '').trim());\nif (!match || m.chat?.type !== 'private') return [];\nreturn [{ json: { code: match[1], chat_id: m.chat.id, username: m.from?.username ?? null } }];"
+      }
+    },
+    {
+      "id": "l5",
+      "name": "joboffer: привʼязати чат",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.JOBOFFER_API_URL }}/automation/telegram/link",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { code: $json.code, chat_id: $json.chat_id, username: $json.username } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "joboffer-automation",
+          "name": "joboffer: сервісний токен автоматизації"
+        }
+      }
+    },
+    {
+      "id": "l6",
+      "name": "Текст відповіді",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const chatId = $('Розібрати /start').item.json.chat_id;\nconst status = $input.item.json.statusCode;\nconst TEXT = {\n  200: '✅ Telegram підключено. Нагадування про follow-up приходитимуть сюди.',\n  404: '❓ Невідомий код. Відкрий профіль у joboffer і візьми посилання ще раз.',\n  409: '⚠️ Цей чат уже підключено до іншого користувача joboffer.',\n  410: '⌛ Код прострочено або вже використано. Відкрий профіль у joboffer і візьми новий.',\n};\nif (!(status in TEXT)) throw new Error(`joboffer відповів ${status} на привʼязку чату`);\nreturn [{ json: { chat_id: chatId, text: TEXT[status] } }];"
+      }
+    },
+    {
+      "id": "l7",
+      "name": "Telegram: відповісти в чат",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        120
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "joboffer-telegram",
+          "name": "joboffer: Telegram-бот"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram: оновлення": {
+      "main": [
+        [
+          {
+            "node": "Натиснута кнопка?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Натиснута кнопка?": {
+      "main": [
+        [
+          {
+            "node": "Воркфлоу: кнопки follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Розібрати /start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Розібрати /start": {
+      "main": [
+        [
+          {
+            "node": "joboffer: привʼязати чат",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "joboffer: привʼязати чат": {
+      "main": [
+        [
+          {
+            "node": "Текст відповіді",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Текст відповіді": {
+      "main": [
+        [
+          {
+            "node": "Telegram: відповісти в чат",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "joboffer-error"
+  },
+  "pinData": {}
+}
