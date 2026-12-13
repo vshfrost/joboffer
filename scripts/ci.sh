@@ -108,6 +108,18 @@ for name in ("app", "agent"):
 )
 unset JOBOFFER_POSTGRES_PASSWORD
 
+step "infra: образ Postgres (pgvector на trixie) однаковий у dev, проді й тестах"
+pg_images=$(
+  {
+    grep -hE '^    image: (postgres|pgvector/pgvector):' infra/compose.yaml infra/compose.prod.yaml | sed -E 's/^    image: //'
+    sed -nE 's/^POSTGRES_IMAGE = "([^"]+)".*/\1/p' app/tests/support/postgres.py
+  } | sort | uniq -c
+)
+[[ "$(wc -l <<<"$pg_images")" == 1 && "$(awk '{print $1}' <<<"$pg_images")" == 3 ]] ||
+  { echo "образ Postgres має бути один у compose.yaml, compose.prod.yaml і app/tests/support/postgres.py:" >&2; echo "$pg_images" >&2; exit 1; }
+[[ "$pg_images" =~ pgvector/pgvector:[0-9]+\.[0-9]+\.[0-9]+-pg18-trixie$ ]] ||
+  { echo "образ Postgres не pgvector/pgvector:X.Y.Z-pg18-trixie: $pg_images" >&2; exit 1; }
+
 step "infra: JOBOFFER_WEB_PUBLIC_URL агента: типово :5174, зі змінною JOBOFFER_WEB_PORT іде за портом веба"
 web_public_url() {
   JOBOFFER_POSTGRES_PASSWORD=ci-config-check docker compose --env-file /dev/null -f infra/compose.yaml config --format json |
