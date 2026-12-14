@@ -19,7 +19,12 @@ from infrastructure.db.documents.tables import (
     DocumentDownloadLinkRow,
     DocumentRow,
 )
-from infrastructure.db.facts.tables import FactCounterRow, FactRow, OriginalCvRow
+from infrastructure.db.facts.tables import (
+    FactCounterRow,
+    FactEmbeddingRow,
+    FactRow,
+    OriginalCvRow,
+)
 from infrastructure.db.followups.tables import (
     FollowupActionRow,
     FollowupChannelRow,
@@ -77,6 +82,7 @@ __all__ = [
     "DocumentDownloadLinkRow",
     "DocumentRow",
     "FactCounterRow",
+    "FactEmbeddingRow",
     "FactRow",
     "FollowupActionRow",
     "FollowupChannelRow",
