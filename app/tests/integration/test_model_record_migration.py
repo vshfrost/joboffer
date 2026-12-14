@@ -53,7 +53,8 @@ async def old_database_after_migration(
                 text(
                     "SELECT table_name || '.' || column_name "
                     "FROM information_schema.columns "
-                    "WHERE column_name IN ('model', 'prompt_version')"
+                    "WHERE table_name IN ('job_analyses', 'documents') "
+                    "AND column_name IN ('model', 'prompt_version')"
                 )
             )
             columns = set(added.scalars())
