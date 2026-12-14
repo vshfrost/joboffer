@@ -23,6 +23,7 @@ def test_every_service_is_found() -> None:
         "cloudflared",
         "sources",
         "triage",
+        "embeddings",
         "mailsync",
     }
 

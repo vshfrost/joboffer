@@ -10,6 +10,7 @@ JOBOFFER_VERSION=$(git describe --tags) docker compose -f infra/compose.prod.yam
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env run --rm sources   # прогін джерел вакансій
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile mail run --rm mailsync   # синк пошти
 docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile triage run --rm triage   # тріаж за правилами без LLM
+docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile embeddings run --rm embeddings   # вектори фактів
 ```
 
 ## Версія і теги
@@ -42,12 +43,28 @@ git ls-remote --tags --sort=-v:refname <remote> 'v*' | head -1
   `triage`: `python -m bootstrap.auto_triage` — тріаж вакансій за ключовими словами, профілем і підтвердженими фактами
   без LLM і без ключів; `--report` лише читає: порівняння з повними аналізами й розподіл вердиктів; рядки `agent` не
   перезаписує) та `mailsync` (профіль `mail`; Gmail-доступ на читання лише з `/etc/joboffer/gmail.env`, поза репо,
-  див. [mail.md](mail.md)). Усі, крім `sources`, `triage` і `mailsync`, мають `restart: unless-stopped`.
+  див. [mail.md](mail.md)) та `embeddings` (профіль `embeddings`: `python -m bootstrap.embed_facts` — вектори підтверджених
+  фактів, див. нижче). Усі, крім `sources`, `triage`, `embeddings` і `mailsync`, мають `restart: unless-stopped`.
 - PDF документів: тека хоста `/srv/joboffer/documents` (uid 10001, права 0700; інший шлях — `JOBOFFER_DOCUMENTS_HOST_DIR`)
   монтується в `/data/documents`: агент пише, app читає.
 - Фіксовано в compose: `JOBOFFER_ENVIRONMENT=prod`, `COOKIE_SECURE=true`, `TRUSTED_PROXIES=1`,
   `CLIENT_IP_HEADER=cf-connecting-ip` (для `app` і `agent`), `SIGNUP_MODE=invite` (для `app`); публічну адресу,
   дозволені Host-и й скриньку застосунку задає оператор в env-файлі.
+
+## Вектори фактів (ембединги)
+
+`python -m bootstrap.embed_facts` (сервіс `embeddings`) рахує вектор кожного підтвердженого факту всіх користувачів
+локальною моделлю `paraphrase-multilingual-MiniLM-L12-v2` (fastembed, ONNX, 384 виміри). Модель лежить в образі
+(`/opt/models`, ~220 МБ, її качає лише збірка образу), під час роботи мережа не потрібна, тексти фактів нікуди не йдуть.
+
+- Рахує лише нові й змінені факти (вектор прив'язаний до моделі й відбитка тексту), прибирає вектори видалених і
+  непідтверджених; повторний прогін без змін нічого не рахує. Інша модель (`MODEL_NAME` у
+  `app/infrastructure/embeddings/fastembed.py`) — усі вектори рахуються заново.
+- Друкує модель, лічильники, час і пік пам'яті — без текстів. Код виходу 1 — збій моделі: факти не зачеплено, вже
+  збережені вектори лишаються, наступний прогін дорахує решту. Збереження фактів від команди не залежить.
+- Запускати вручну після змін у фактах (пошуку й індексу ще нема, вектори лише готуються).
+- Контейнеру з лімітом процесів (`pids_limit`, у rootless Podman він малий) потрібні потоки ONNX: «can't start new thread» —
+  підніми ліміт.
 
 ## Образ Postgres (pgvector)
 

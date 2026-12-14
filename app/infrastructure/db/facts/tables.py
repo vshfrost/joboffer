@@ -1,5 +1,6 @@
 """ORM-таблиці контексту facts. Назовні адаптера не виходять: лише через repository."""
 
+from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -14,7 +15,9 @@ from sqlalchemy import (
     Uuid,
     select,
 )
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, column_property, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from domain.facts.fact import FactKind, FactSource
 from infrastructure.db.base import Base
@@ -85,3 +88,45 @@ class FactCounterRow(Base):
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     last_number: Mapped[int] = mapped_column(Integer)
+
+
+class Vector(UserDefinedType[list[float]]):
+    """`vector` з pgvector без розмірності: у БД — текст `[1,2,3]`, у Python — список чисел."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **_kw: object) -> str:
+        return "vector"
+
+    def bind_processor(
+        self, dialect: Dialect
+    ) -> Callable[[list[float] | None], str | None]:
+        def process(value: list[float] | None) -> str | None:
+            return None if value is None else "[" + ",".join(map(str, value)) + "]"
+
+        return process
+
+    def result_processor(
+        self, dialect: Dialect, coltype: object
+    ) -> Callable[[str | None], list[float] | None]:
+        def process(value: str | None) -> list[float] | None:
+            return None if value is None else [float(n) for n in value[1:-1].split(",")]
+
+        return process
+
+
+class FactEmbeddingRow(Base):
+    """Вектор підтвердженого факту: модель і відбиток тексту, з яких він порахований, — поруч.
+
+    Один вектор на факт; пропадає разом з фактом.
+    """
+
+    __tablename__ = "fact_embeddings"
+
+    fact_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("facts.id", ondelete="CASCADE"), primary_key=True
+    )
+    model: Mapped[str] = mapped_column(Text)
+    text_digest: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

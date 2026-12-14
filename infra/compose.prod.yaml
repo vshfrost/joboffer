@@ -22,7 +22,7 @@ x-prod-env: &prod-env
   JOBOFFER_GOOGLE_REDIRECT_URI: ${JOBOFFER_GOOGLE_REDIRECT_URI:-}
   JOBOFFER_AUTH_STATE_SECRET: ${JOBOFFER_AUTH_STATE_SECRET:-}
 
-# Збірка образу app (його ж мають agent, sources, triage і mailsync): версія — у файл VERSION образу.
+# Збірка образу app (його ж мають agent, sources, triage, embeddings і mailsync): версія — у файл VERSION образу.
 # Без JOBOFFER_VERSION (її задає деплой із `git describe --tags`) версія `unknown`.
 x-app-build: &app-build
   context: ..
@@ -157,6 +157,22 @@ services:
     command: ["python", "-m", "bootstrap.auto_triage"]
     restart: "no"
     mem_limit: 512m
+    environment:
+      JOBOFFER_ENVIRONMENT: prod
+      JOBOFFER_DATABASE_URL: postgresql+psycopg://joboffer:${JOBOFFER_POSTGRES_PASSWORD:?задай JOBOFFER_POSTGRES_PASSWORD в /etc/joboffer/env}@postgres:5432/joboffer
+    depends_on:
+      app: { condition: service_healthy }
+
+  # Вектори підтверджених фактів (ембединги) локальною моделлю з образу: одноразовий запуск, з `up` не стартує.
+  # Мережа назовні не потрібна, ключів і секретів нема; друкує модель, лічильники, час і пік пам'яті без текстів фактів.
+  #   docker compose -f infra/compose.prod.yaml --env-file /etc/joboffer/env --profile embeddings run --rm embeddings
+  embeddings:
+    profiles: ["embeddings"]
+    build: *app-build
+    image: joboffer-app:prod
+    command: ["python", "-m", "bootstrap.embed_facts"]
+    restart: "no"
+    mem_limit: 1g
     environment:
       JOBOFFER_ENVIRONMENT: prod
       JOBOFFER_DATABASE_URL: postgresql+psycopg://joboffer:${JOBOFFER_POSTGRES_PASSWORD:?задай JOBOFFER_POSTGRES_PASSWORD в /etc/joboffer/env}@postgres:5432/joboffer

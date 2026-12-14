@@ -16,6 +16,7 @@ from infrastructure.db.analysis.repository import PostgresAnalyses
 from infrastructure.db.applications.repository import PostgresApplications
 from infrastructure.db.documents.downloads import PostgresDownloadLinks
 from infrastructure.db.documents.repository import PostgresDocuments
+from infrastructure.db.facts.embeddings import PostgresFactEmbeddings
 from infrastructure.db.facts.repository import PostgresFacts, PostgresOriginalCvs
 from infrastructure.db.followups.repository import PostgresFollowups
 from infrastructure.db.followups.telegram_links import PostgresTelegramLinks
@@ -118,6 +119,10 @@ class SqlAlchemyUnitOfWork:
     @property
     def facts(self) -> PostgresFacts:
         return PostgresFacts(self.session)
+
+    @property
+    def fact_embeddings(self) -> PostgresFactEmbeddings:
+        return PostgresFactEmbeddings(self.session)
 
     @property
     def original_cvs(self) -> PostgresOriginalCvs:
