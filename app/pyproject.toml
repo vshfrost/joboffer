@@ -22,6 +22,7 @@ dependencies = [
     "pillow==12.3.0",  # і так тягне WeasyPrint; фото для шапки CV (B7b)
     "python-multipart==0.0.32",  # multipart-форми Starlette: завантаження фото (B7b), як у v1
     "defusedxml==0.7.1",  # безпечний розбір RSS-стрічок джерел (без DTD і сутностей)
+    "fastembed==0.8.1",  # локальні ембединги фактів (ONNX, без PyTorch); модель вбудована в образ
 ]
 
 [dependency-groups]
