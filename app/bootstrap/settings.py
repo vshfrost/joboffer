@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     version_file: Path = Path(__file__).resolve().parents[1] / "VERSION"
     # Тека з PDF версій документів (`<id документа>.pdf`); у образі й compose — volume `/data/documents`.
     documents_dir: Path = Path("/data/documents")
+    # Тека з локальною моделлю ембедингів фактів; у образі її кладе збірка (JOBOFFER_EMBEDDING_MODEL_DIR).
+    embedding_model_dir: Path = Path("/opt/models")
     # Адреса вебу, з якої користувач відкриває PDF (`<адреса>/api/documents/<номер>/pdf`).
     # Її origin — також origin агента (MCP): `agent_public_url`.
     web_public_url: str = "http://localhost:5174"

@@ -85,7 +85,7 @@ source_modules = ["domain", "application"]
 forbidden_modules = [
     "fastapi", "starlette", "pydantic", "pydantic_settings", "uvicorn",
     "sqlalchemy", "alembic", "psycopg", "mcp", "authlib", "joserfc", "itsdangerous", "httpx2",
-    "weasyprint", "pypdf", "PIL",
+    "weasyprint", "pypdf", "PIL", "fastembed", "onnxruntime", "numpy",
     "asyncmy", "redis", "argon2", "aiokafka", "confluent_kafka", "grimp", "importlinter",
 ]
 

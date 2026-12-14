@@ -90,7 +90,7 @@ class FactCounterRow(Base):
     last_number: Mapped[int] = mapped_column(Integer)
 
 
-class _Vector(UserDefinedType[list[float]]):
+class Vector(UserDefinedType[list[float]]):
     """`vector` з pgvector без розмірності: у БД — текст `[1,2,3]`, у Python — список чисел."""
 
     cache_ok = True
@@ -128,5 +128,5 @@ class FactEmbeddingRow(Base):
     )
     model: Mapped[str] = mapped_column(Text)
     text_digest: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list[float]] = mapped_column(_Vector)
+    embedding: Mapped[list[float]] = mapped_column(Vector)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

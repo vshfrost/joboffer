@@ -65,6 +65,13 @@ Postgres для integration-тестів і сценаріїв Gherkin (`app/tes
 - Вивід — лише номери й числа, без текстів: справжні дані в репо не кладуть, лише знеособлені приклади.
 - Зламаний чи відсутній файл — повідомлення в stderr і код виходу 2.
 
+## Вектори фактів
+
+`python -m bootstrap.embed_facts` потребує теку з моделлю (`JOBOFFER_EMBEDDING_MODEL_DIR`, у образі `/opt/models`) і база з
+міграцією `0042` (розширення `vector`). Локально модель клади так (єдиний крок із мережею):
+`uv run python -m infrastructure.embeddings.fastembed <тека>`. Тести моделі не потребують: вони беруть фейк
+`tests/support/fake_embedder.py`. Подробиці й запуск у проді — [deploy.md](deploy.md#вектори-фактів-ембединги).
+
 ## Браузерні E2E (Playwright)
 
 `e2e/` — окремий npm-пакет (`@playwright/test`, TypeScript) із наскрізними сценаріями в Chromium: вхід, вакансії, профіль і локації,
